@@ -2093,7 +2093,7 @@ var init_util = __esm({
 // src/commands.ts
 import { spawn as spawn2 } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync as existsSync3, mkdirSync as mkdirSync2, readdirSync, readFileSync as readFileSync3, realpathSync as realpathSync4, writeFileSync as writeFileSync2 } from "node:fs";
+import { closeSync, existsSync as existsSync3, mkdirSync as mkdirSync2, openSync, readdirSync, readFileSync as readFileSync3, readSync, realpathSync as realpathSync4, writeFileSync as writeFileSync2 } from "node:fs";
 import { homedir as homedir3, tmpdir } from "node:os";
 import { delimiter as delimiter2, dirname as dirname3, join as join3 } from "node:path";
 function cmd() {
@@ -2300,16 +2300,23 @@ function hook() {
     return "";
   }
 }
+function head(path) {
+  try {
+    const fd = openSync(path, "r");
+    const buf = Buffer.alloc(4096);
+    const n = readSync(fd, buf, 0, buf.length, 0);
+    closeSync(fd);
+    const b = buf.subarray(0, n);
+    return b[0] === 255 && b[1] === 254 ? b.subarray(2).toString("utf16le") : b.toString("utf8");
+  } catch {
+    return "";
+  }
+}
 function logsHint() {
   let logs = [];
   try {
     logs = readdirSync(process.cwd()).filter((n) => /\.(jsonl|json|log|txt)$/i.test(n)).filter((n) => {
-      try {
-        const head = readFileSync3(join3(process.cwd(), n), "utf8").slice(0, 4096);
-        return /"Action":"(run|output|pass|fail|start|build-output)"/.test(head);
-      } catch {
-        return false;
-      }
+      return /"Action":"(run|output|pass|fail|start|build-output)"/.test(head(join3(process.cwd(), n)));
     });
   } catch {
     return "";

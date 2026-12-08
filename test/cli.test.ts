@@ -152,6 +152,15 @@ describe("without a Go module", () => {
     expect(r.out).toContain("3 failed tests, 1 build error");
   });
 
+  it("the hook stays fast next to a huge log", () => {
+    const dir = tmp();
+    writeFileSync(join(dir, "big.log"), Buffer.alloc(300 * 1024 * 1024, 120));
+    const started = Date.now();
+    const r = run(["hook"], dir);
+    expect(r.out).toBe("");
+    expect(Date.now() - started).toBeLessThan(3000);
+  });
+
   it("the hook points at a go test -json log in the folder", () => {
     const dir = tmp();
     writeFileSync(join(dir, "ci.jsonl"), readFileSync(new URL("./fixtures/go125-mixed.jsonl", import.meta.url)));

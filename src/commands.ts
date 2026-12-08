@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { AxiError, installSessionStartHooks, sessionStartHookStatus } from "axi-sdk-js";
@@ -299,17 +299,26 @@ export function hook(): string {
   }
 }
 
+/** The first 4 KB of a file as text (UTF-16 aware): enough to recognise it, cheap on a multi-GB log. */
+function head(path: string): string {
+  try {
+    const fd = openSync(path, "r");
+    const buf = Buffer.alloc(4096);
+    const n = readSync(fd, buf, 0, buf.length, 0);
+    closeSync(fd);
+    const b = buf.subarray(0, n);
+    return b[0] === 0xff && b[1] === 0xfe ? b.subarray(2).toString("utf16le") : b.toString("utf8");
+  } catch {
+    return "";
+  }
+}
+
 /** One line when the folder holds saved `go test -json` logs but no module; nothing otherwise. */
 function logsHint(): string {
   let logs: string[] = [];
   try {
     logs = readdirSync(process.cwd()).filter((n) => /\.(jsonl|json|log|txt)$/i.test(n)).filter((n) => {
-      try {
-        const head = readFileSync(join(process.cwd(), n), "utf8").slice(0, 4096);
-        return /"Action":"(run|output|pass|fail|start|build-output)"/.test(head);
-      } catch {
-        return false;
-      }
+      return /"Action":"(run|output|pass|fail|start|build-output)"/.test(head(join(process.cwd(), n)));
     });
   } catch {
     return "";

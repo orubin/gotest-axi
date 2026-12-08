@@ -28,7 +28,32 @@ Go tests and vet for coding agents, designed with [AXI](https://axi.md) (Agent e
 ## Benchmark
 
 <!-- bench:start -->
-Results are being collected.
+<p align="center"><img src="https://raw.githubusercontent.com/orubin/gotest-axi/main/docs/benchmark.svg" alt="With gotest-axi: 19% cheaper, 32% fewer tokens, 28% fewer turns, 20% faster" width="760"></p>
+
+The same headless Claude Code agent (Sonnet 5.5) answered 7 questions about a real Go service, 5 times with the plugin and 5 times without. The service is a production microservice with 19 packages and about 9,900 tests, copied fresh for every run with real-looking bugs added: a missing escape, an off-by-one, a compile error, two `go vet` problems, a nil-pointer panic and two swapped fields. Both conditions got the identical prompt and the same tools (Bash, Read, Grep, Glob). The only difference was `--plugin-dir`, which adds the session hook and skill. The prompt never mentions the tool.
+
+| Question (5 runs each) | Correct: without / with | Cost per question | Tokens read | Turns |
+| --- | --- | --- | --- | --- |
+| Find everything broken (3 bugs, 9 failures) | 100% / 100% | $0.161 / **$0.103** (-36%) | 188k / **68k** | 4.6 / **2.0** |
+| Root cause of an off-by-one | 100% / 100% | $0.137 / **$0.106** (-22%) | 204k / **130k** | 5.8 / **4.2** |
+| Root cause of a missing escape | 100% / 100% | $0.100 / **$0.100** (+0%) | 103k / **102k** | 3.0 / **3.0** |
+| List go vet findings | 100% / 100% | $0.082 / **$0.090** (+9%) | 65k / **87k** | 2.0 / **3.2** |
+| Read a CI go test -json log | 100% / 100% | $0.100 / **$0.050** (-50%) | 107k / **44k** | 4.0 / **2.0** |
+| *Held out:* why a package panics | 100% / 100% | $0.118 / **$0.093** (-21%) | 160k / **100k** | 6.0 / **3.0** |
+| *Held out:* two swapped fields | 100% / 100% | $0.094 / **$0.096** (+2%) | 100k / **101k** | 3.0 / **3.0** |
+| **All 70 runs** | 100% / 100% | $0.113 / **$0.091** (-19%) | 133k / **90k** (-32%) | 4.1 / **2.9** (-28%) |
+
+**Cost per question** is the API cost Claude Code reports for one whole session (`total_cost_usd`, Sonnet 5.5 prices, caching included).
+
+What the numbers say:
+
+- **Both get the right answer. The plugin gets there with fewer steps.** Both conditions were correct in all 70 runs. With the plugin, the agent read 32% fewer tokens and needed 28% fewer turns.
+- **The biggest gains come where `go test` output is long.** Reading a CI log was 50% cheaper. Finding every failure across 19 packages was 36% cheaper, with 2 turns instead of 4.6, because the service logs at INFO during tests and plain `go test` buries 9 failures in that log noise.
+- **Short outputs are a tie.** `go vet` output is already compact, and so is a single failing assertion, as in the escape and swap questions. There the plugin cost the same or slightly more (+9% on vet, from one extra turn).
+- **Two questions were held out.** The tool and its hook were adjusted on the first 5 questions. The panic and swap questions were written afterwards, in a package the tool was never tuned on, so their rows are the fairest sign of how it generalizes: -21% and +2%.
+- **The benchmark also found bugs, and they're fixed.** Earlier rounds showed the tool sending the agent to a shared test helper's file in the wrong folder, and a subtest's panic reported as "failed with no output". Both are fixed, with tests.
+
+Measured on commit 635979e with Claude Code 2.1.339 on 08.12.2026, using `bench/run.mjs` with a private tasks file. Each task is a prompt, the files to copy in, and regexes for the right answer.
 <!-- bench:end -->
 
 ## Quick start

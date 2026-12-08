@@ -1924,7 +1924,9 @@ function failures(run2, cwd = process.cwd(), goroot = process.env.GOROOT) {
   });
 }
 function explain(t, run2, cwd, goroot) {
-  const lines = t.output;
+  const chain = [t, ...ancestors(t, run2)];
+  const withPanic = chain.find((x) => x.output.some((l) => /^panic: /.test(l)));
+  const lines = withPanic && !t.output.some((l) => DIAG.test(l)) ? withPanic.output : t.output;
   const panicAt = lines.findIndex((l) => /^panic: /.test(l));
   if (panicAt >= 0) {
     const frame = lines.slice(panicAt).map((l) => STACK_FILE.exec(l)).find((m) => m && !isGoRuntime(m[1], goroot));
@@ -1975,6 +1977,16 @@ function testifyMessage(lines, start) {
     else if (text) parts.push(text);
   }
   return parts.join(" ").replace(/\s+/g, " ") || void 0;
+}
+function ancestors(t, run2) {
+  const out = [];
+  const parts = t.name.split("/");
+  for (let i = parts.length - 1; i > 0; i -= 1) {
+    const name = parts.slice(0, i).join("/");
+    const p = run2.tests.find((x) => x.pkg === t.pkg && x.name === name);
+    if (p) out.push(p);
+  }
+  return out;
 }
 function isGoRuntime(file, goroot) {
   const f = file.replace(/\\/g, "/");

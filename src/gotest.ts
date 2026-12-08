@@ -176,7 +176,10 @@ export function failures(run: GoRun, cwd = process.cwd(), goroot = process.env.G
 }
 
 function explain(t: TestResult, run: GoRun, cwd: string, goroot: string | undefined): { at?: string; message: string } {
-  const lines = t.output;
+  // A panic in a subtest is printed under its parent test: look up the chain when this test has no panic of its own.
+  const chain = [t, ...ancestors(t, run)];
+  const withPanic = chain.find((x) => x.output.some((l) => /^panic: /.test(l)));
+  const lines = withPanic && !t.output.some((l) => DIAG.test(l)) ? withPanic.output : t.output;
   const panicAt = lines.findIndex((l) => /^panic: /.test(l));
   if (panicAt >= 0) {
     const frame = lines
@@ -240,6 +243,17 @@ function testifyMessage(lines: string[], start: number): string | undefined {
     else if (text) parts.push(text);
   }
   return parts.join(" ").replace(/\s+/g, " ") || undefined;
+}
+
+function ancestors(t: TestResult, run: GoRun): TestResult[] {
+  const out: TestResult[] = [];
+  const parts = t.name.split("/");
+  for (let i = parts.length - 1; i > 0; i -= 1) {
+    const name = parts.slice(0, i).join("/");
+    const p = run.tests.find((x) => x.pkg === t.pkg && x.name === name);
+    if (p) out.push(p);
+  }
+  return out;
 }
 
 function isGoRuntime(file: string, goroot: string | undefined): boolean {

@@ -126,6 +126,20 @@ describe("parseGoTest edge cases", () => {
     expect(buildErrors(run)).toEqual([{ at: "/Users/Jane Doe/proj/util.go:3:5", message: "undefined: x" }]);
   });
 
+  it("finds a subtest's panic, which Go prints under the parent test", () => {
+    const out = (t: string, o: string) => ev({ Action: "output", Package: "p", Test: t, Output: o });
+    const text = [
+      ev({ Action: "fail", Package: "p", Test: "TestMap/nil_input", Elapsed: 0 }),
+      out("TestMap", "panic: runtime error: invalid memory address or nil pointer dereference [recovered, repanicked]\n"),
+      out("TestMap", "p.mapRow(0x0)\n"),
+      out("TestMap", "\t/work/p/mapper.go:16 +0x14\n"),
+      ev({ Action: "fail", Package: "p", Test: "TestMap", Elapsed: 0 }),
+    ].join("\n");
+    expect(failures(parseGoTest(text), "/work")).toEqual([
+      expect.objectContaining({ test: "TestMap/nil_input", at: "p/mapper.go:16", message: expect.stringContaining("nil pointer dereference") }),
+    ]);
+  });
+
   it("marks a package with no test files", () => {
     const run = parseGoTest(ev({ Action: "skip", Package: "p/empty", Elapsed: 0 }));
     expect(run.packages[0].status).toBe("no-tests");

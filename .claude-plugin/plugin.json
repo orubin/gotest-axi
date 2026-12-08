@@ -1,0 +1,10 @@
+{
+  "name": "gotest-axi",
+  "version": "0.1.0",
+  "description": "Go tests for agents: runs go test and go vet and returns only what failed, with file:line, in token-efficient TOON. Shows the last run's failures at session start.",
+  "author": { "name": "Or Rubin", "url": "https://github.com/orubin" },
+  "homepage": "https://github.com/orubin/gotest-axi",
+  "repository": "https://github.com/orubin/gotest-axi",
+  "license": "MIT",
+  "keywords": ["go", "golang", "testing", "go-vet", "axi", "toon"]
+}

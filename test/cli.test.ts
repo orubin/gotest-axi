@@ -1,0 +1,159 @@
+import { beforeAll, describe, expect, it } from "vitest";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+// Runs the built binary against a small Go module made on the fly. Needs `go` on PATH.
+const BIN = fileURLToPath(new URL("../dist/bin/gotest-axi.js", import.meta.url));
+const hasGo = spawnSync("go", ["version"]).status === 0;
+const tmp = () => mkdtempSync(join(tmpdir(), "gotest-axi-"));
+
+function run(args: string[], cwd: string, env: Record<string, string> = {}) {
+  const r = spawnSync(process.execPath, [BIN, ...args], { cwd, encoding: "utf8", env: { ...process.env, ...env } });
+  return { out: r.stdout, err: r.stderr, code: r.status };
+}
+
+function module(): string {
+  const dir = tmp();
+  writeFileSync(join(dir, "go.mod"), "module example.com/shop\n\ngo 1.22\n");
+  mkdirSync(join(dir, "cart"));
+  writeFileSync(join(dir, "cart", "cart.go"), "package cart\n\nfunc Total(items ...int) int {\n\tt := 0\n\tfor _, i := range items {\n\t\tt += i\n\t}\n\treturn t\n}\n");
+  writeFileSync(
+    join(dir, "cart", "cart_test.go"),
+    [
+      'package cart',
+      '',
+      'import "testing"',
+      '',
+      'func TestTotal(t *testing.T) {',
+      '\tif got := Total(1, 2); got != 4 {',
+      '\t\tt.Errorf("Total(1, 2) = %d, want 4", got)',
+      '\t}',
+      '}',
+      '',
+      'func TestEmpty(t *testing.T) {',
+      '\tif Total() != 0 {',
+      '\t\tt.Fatal("empty cart is not 0")',
+      '\t}',
+      '}',
+      '',
+    ].join("\n"),
+  );
+  mkdirSync(join(dir, "util"));
+  writeFileSync(join(dir, "util", "util.go"), "package util\n\nfunc Name() string { return \"x\" }\n");
+  return dir;
+}
+
+describe.skipIf(!hasGo)("gotest-axi against a real module", () => {
+  let dir = "";
+  const env = { GOTEST_AXI_CACHE: "" };
+  beforeAll(() => {
+    dir = module();
+    env.GOTEST_AXI_CACHE = join(tmp(), "cache");
+  });
+
+  it("home says there is no run yet", () => {
+    const r = run([], dir, env);
+    expect(r.code).toBe(0);
+    expect(r.out).toContain("module: example.com/shop");
+    expect(r.out).toContain("last_run: none yet");
+  });
+
+  it("run shows only the failure, with a module-relative file:line", () => {
+    const r = run(["run", "./...", "--count", "1"], dir, env);
+    expect(r.code).toBe(0);
+    expect(r.out).toContain("result: FAIL");
+    expect(r.out).toContain("2 packages: 0 ok, 1 failed, 1 without tests");
+    expect(r.out).toContain("2 tests and subtests: 1 passed, 1 failed, 0 skipped");
+    expect(r.out).toContain('TestTotal,./cart,"cart/cart_test.go:7","Total(1, 2) = 3, want 4"');
+    expect(r.out).toContain("--run '^TestTotal$'");
+    expect(r.err).toBe("");
+  }, 120_000);
+
+  it("failures, show and home read the saved run", () => {
+    expect(run(["failures"], dir, env).out).toContain("1 failed tests, 0 build errors");
+    const s = run(["show", "TestTotal"], dir, env);
+    expect(s.out).toContain("status: fail");
+    expect(s.out).toContain('at: "cart/cart_test.go:7"');
+    expect(run([], dir, env).out).toMatch(/last_run: "go test -json -count=1 \.\/\.\.\./);
+  });
+
+  it("the hook prints two lines about the last run", () => {
+    const r = run(["hook"], dir, env);
+    expect(r.out.trim().split("\n")).toHaveLength(2);
+    expect(r.out).toContain("1 failed of 2 tests");
+  });
+
+  it("vet says 0 findings on clean code", () => {
+    const r = run(["vet"], dir, env);
+    expect(r.code).toBe(0);
+    expect(r.out).toMatch(/^vet: 0 findings in \.\/\.\.\./);
+  }, 120_000);
+
+  it("run reports a build error instead of test results", () => {
+    const broken = module();
+    writeFileSync(join(broken, "util", "util.go"), "package util\n\nfunc Name() string { return missing }\n");
+    const r = run(["run", "./util"], broken, { GOTEST_AXI_CACHE: join(tmp(), "c") });
+    expect(r.out).toContain("did not build");
+    expect(r.out).toMatch(/util\/util\.go:3:\d+","?undefined: missing/);
+  }, 120_000);
+});
+
+describe("without a Go module", () => {
+  it("home says so plainly, and the hook stays silent", () => {
+    const dir = tmp();
+    expect(run([], dir).out).toMatch(/module: "?none: no go\.mod/);
+    const h = run(["hook", "--anything"], dir);
+    expect(h.code).toBe(0);
+    expect(h.out + h.err).toBe("");
+  });
+
+  it("failures explains how to get a run", () => {
+    const r = run(["failures"], tmp());
+    expect(r.code).toBe(1);
+    expect(r.out).toContain("not inside a Go module");
+  });
+
+  it("reads a saved CI log with --input anywhere", () => {
+    const dir = tmp();
+    const log = join(dir, "ci.jsonl");
+    writeFileSync(log, readFileSync(new URL("./fixtures/go125-mixed.jsonl", import.meta.url)));
+    const r = run(["failures", "--input", log], dir);
+    expect(r.code).toBe(0);
+    expect(r.out).toContain("3 failed tests, 1 build error");
+    expect(r.out).toContain("undefined: undefinedThing");
+  });
+
+  it("rejects plain go test output", () => {
+    const dir = tmp();
+    writeFileSync(join(dir, "plain.txt"), "--- FAIL: TestX (0.00s)\nFAIL\n");
+    const r = run(["failures", "--input", "plain.txt"], dir);
+    expect(r.code).toBe(1);
+    expect(r.out).toContain("rerun with `-json`");
+  });
+});
+
+describe("AXI contract", () => {
+  it("prints the bare version", () => {
+    for (const flag of ["--version", "-v", "-V"]) expect(run([flag], tmp()).out.trim()).toBe("0.1.0");
+  });
+
+  it("fails loud on an unknown flag (exit 2), listing valid ones", () => {
+    const r = run(["run", "--rnu", "x"], tmp());
+    expect(r.code).toBe(2);
+    expect(r.out).toContain("unknown flag --rnu for `run`");
+    expect(r.out).toContain("--run, --skip, --short");
+  });
+
+  it("treats Object members as unknown commands", () => {
+    expect(run(["constructor"], tmp()).code).toBe(2);
+  });
+
+  it("has per-command help with examples", () => {
+    const r = run(["vet", "--help"], tmp());
+    expect(r.code).toBe(0);
+    expect(r.out).toContain("examples:");
+  });
+});

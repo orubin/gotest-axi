@@ -1,0 +1,13 @@
+# example.com/gtx/broken
+vet: broken/broken.go:3:23: undefined: undefinedThing
+{
+	"example.com/gtx/calc": {
+		"printf": [
+			{
+				"posn": "/work/gtx/calc/calc.go:8:47",
+				"end": "/work/gtx/calc/calc.go:8:49",
+				"message": "fmt.Sprintf format %s has arg n of wrong type int"
+			}
+		]
+	}
+}

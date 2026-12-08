@@ -1,0 +1,12 @@
+{
+  "name": "gotest-axi",
+  "owner": { "name": "Or Rubin", "url": "https://github.com/orubin" },
+  "description": "Go test results for coding agents, built on the AXI principles.",
+  "plugins": [
+    {
+      "name": "gotest-axi",
+      "source": "./",
+      "description": "Go tests for agents: runs go test and go vet and returns only what failed, with file:line."
+    }
+  ]
+}

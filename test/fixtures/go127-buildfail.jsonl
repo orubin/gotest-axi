@@ -1,0 +1,13 @@
+{"ImportPath":"example.com/gtx/broken","Action":"build-output","Output":"# example.com/gtx/broken\n"}
+{"ImportPath":"example.com/gtx/broken","Action":"build-output","Output":"broken/broken.go:3:23: undefined: undefinedThing\n"}
+{"ImportPath":"example.com/gtx/broken","Action":"build-fail"}
+{"Time":"2026-12-08T17:52:07.803326+02:00","Action":"start","Package":"example.com/gtx/broken"}
+{"Time":"2026-12-08T17:52:07.803426+02:00","Action":"output","Package":"example.com/gtx/broken","Output":"FAIL\texample.com/gtx/broken [build failed]\n","OutputType":"frame"}
+{"Time":"2026-12-08T17:52:07.803445+02:00","Action":"fail","Package":"example.com/gtx/broken","Elapsed":0,"FailedBuild":"example.com/gtx/broken"}
+{"ImportPath":"example.com/gtx/calc [example.com/gtx/calc.test]","Action":"build-output","Output":"# example.com/gtx/calc\n"}
+{"ImportPath":"example.com/gtx/calc [example.com/gtx/calc.test]","Action":"build-output","Output":"# [example.com/gtx/calc]\n"}
+{"ImportPath":"example.com/gtx/calc [example.com/gtx/calc.test]","Action":"build-output","Output":"calc/calc.go:8:47: fmt.Sprintf format %s has arg n of wrong type int\n"}
+{"ImportPath":"example.com/gtx/calc [example.com/gtx/calc.test]","Action":"build-fail"}
+{"Time":"2026-12-08T17:52:11.261616+02:00","Action":"start","Package":"example.com/gtx/calc"}
+{"Time":"2026-12-08T17:52:11.261673+02:00","Action":"output","Package":"example.com/gtx/calc","Output":"FAIL\texample.com/gtx/calc [build failed]\n","OutputType":"frame"}
+{"Time":"2026-12-08T17:52:11.261682+02:00","Action":"fail","Package":"example.com/gtx/calc","Elapsed":0,"FailedBuild":"example.com/gtx/calc [example.com/gtx/calc.test]"}

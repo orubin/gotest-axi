@@ -1,0 +1,48 @@
+{"ImportPath":"example.com/gtx/broken","Action":"build-output","Output":"# example.com/gtx/broken\n"}
+{"ImportPath":"example.com/gtx/broken","Action":"build-output","Output":"broken/broken.go:3:23: undefined: undefinedThing\n"}
+{"ImportPath":"example.com/gtx/broken","Action":"build-fail"}
+{"Time":"2026-12-08T17:42:59.686091+02:00","Action":"start","Package":"example.com/gtx/broken"}
+{"Time":"2026-12-08T17:42:59.686144+02:00","Action":"output","Package":"example.com/gtx/broken","Output":"FAIL\texample.com/gtx/broken [build failed]\n"}
+{"Time":"2026-12-08T17:42:59.686155+02:00","Action":"fail","Package":"example.com/gtx/broken","Elapsed":0,"FailedBuild":"example.com/gtx/broken"}
+{"Time":"2026-12-08T17:43:00.04072+02:00","Action":"start","Package":"example.com/gtx/calc"}
+{"Time":"2026-12-08T17:43:00.370231+02:00","Action":"run","Package":"example.com/gtx/calc","Test":"TestAdd"}
+{"Time":"2026-12-08T17:43:00.370367+02:00","Action":"output","Package":"example.com/gtx/calc","Test":"TestAdd","Output":"=== RUN   TestAdd\n"}
+{"Time":"2026-12-08T17:43:00.370427+02:00","Action":"output","Package":"example.com/gtx/calc","Test":"TestAdd","Output":"    calc_test.go:7: Add(2, 2) = 4, want 5\n"}
+{"Time":"2026-12-08T17:43:00.370456+02:00","Action":"output","Package":"example.com/gtx/calc","Test":"TestAdd","Output":"--- FAIL: TestAdd (0.00s)\n"}
+{"Time":"2026-12-08T17:43:00.370477+02:00","Action":"fail","Package":"example.com/gtx/calc","Test":"TestAdd","Elapsed":0}
+{"Time":"2026-12-08T17:43:00.370495+02:00","Action":"run","Package":"example.com/gtx/calc","Test":"TestTable"}
+{"Time":"2026-12-08T17:43:00.370513+02:00","Action":"output","Package":"example.com/gtx/calc","Test":"TestTable","Output":"=== RUN   TestTable\n"}
+{"Time":"2026-12-08T17:43:00.370528+02:00","Action":"run","Package":"example.com/gtx/calc","Test":"TestTable/ok"}
+{"Time":"2026-12-08T17:43:00.370543+02:00","Action":"output","Package":"example.com/gtx/calc","Test":"TestTable/ok","Output":"=== RUN   TestTable/ok\n"}
+{"Time":"2026-12-08T17:43:00.370559+02:00","Action":"output","Package":"example.com/gtx/calc","Test":"TestTable/ok","Output":"--- PASS: TestTable/ok (0.00s)\n"}
+{"Time":"2026-12-08T17:43:00.370583+02:00","Action":"pass","Package":"example.com/gtx/calc","Test":"TestTable/ok","Elapsed":0}
+{"Time":"2026-12-08T17:43:00.370598+02:00","Action":"run","Package":"example.com/gtx/calc","Test":"TestTable/bad"}
+{"Time":"2026-12-08T17:43:00.370611+02:00","Action":"output","Package":"example.com/gtx/calc","Test":"TestTable/bad","Output":"=== RUN   TestTable/bad\n"}
+{"Time":"2026-12-08T17:43:00.370625+02:00","Action":"output","Package":"example.com/gtx/calc","Test":"TestTable/bad","Output":"    calc_test.go:15: got 3 want 4\n"}
+{"Time":"2026-12-08T17:43:00.37065+02:00","Action":"output","Package":"example.com/gtx/calc","Test":"TestTable/bad","Output":"--- FAIL: TestTable/bad (0.00s)\n"}
+{"Time":"2026-12-08T17:43:00.370666+02:00","Action":"fail","Package":"example.com/gtx/calc","Test":"TestTable/bad","Elapsed":0}
+{"Time":"2026-12-08T17:43:00.370681+02:00","Action":"output","Package":"example.com/gtx/calc","Test":"TestTable","Output":"--- FAIL: TestTable (0.00s)\n"}
+{"Time":"2026-12-08T17:43:00.370695+02:00","Action":"fail","Package":"example.com/gtx/calc","Test":"TestTable","Elapsed":0}
+{"Time":"2026-12-08T17:43:00.370709+02:00","Action":"run","Package":"example.com/gtx/calc","Test":"TestDivPanics"}
+{"Time":"2026-12-08T17:43:00.370725+02:00","Action":"output","Package":"example.com/gtx/calc","Test":"TestDivPanics","Output":"=== RUN   TestDivPanics\n"}
+{"Time":"2026-12-08T17:43:00.37074+02:00","Action":"output","Package":"example.com/gtx/calc","Test":"TestDivPanics","Output":"--- FAIL: TestDivPanics (0.00s)\n"}
+{"Time":"2026-12-08T17:43:00.373052+02:00","Action":"output","Package":"example.com/gtx/calc","Test":"TestDivPanics","Output":"panic: runtime error: integer divide by zero [recovered, repanicked]\n"}
+{"Time":"2026-12-08T17:43:00.373129+02:00","Action":"output","Package":"example.com/gtx/calc","Test":"TestDivPanics","Output":"\n"}
+{"Time":"2026-12-08T17:43:00.373151+02:00","Action":"output","Package":"example.com/gtx/calc","Test":"TestDivPanics","Output":"goroutine 7 [running]:\n"}
+{"Time":"2026-12-08T17:43:00.373209+02:00","Action":"output","Package":"example.com/gtx/calc","Test":"TestDivPanics","Output":"testing.tRunner.func1.2({0x104fb57c0, 0x1050c49a0})\n"}
+{"Time":"2026-12-08T17:43:00.37324+02:00","Action":"output","Package":"example.com/gtx/calc","Test":"TestDivPanics","Output":"\t/usr/local/go/src/testing/testing.go:1872 +0x190\n"}
+{"Time":"2026-12-08T17:43:00.373255+02:00","Action":"output","Package":"example.com/gtx/calc","Test":"TestDivPanics","Output":"testing.tRunner.func1()\n"}
+{"Time":"2026-12-08T17:43:00.373269+02:00","Action":"output","Package":"example.com/gtx/calc","Test":"TestDivPanics","Output":"\t/usr/local/go/src/testing/testing.go:1875 +0x31c\n"}
+{"Time":"2026-12-08T17:43:00.373281+02:00","Action":"output","Package":"example.com/gtx/calc","Test":"TestDivPanics","Output":"panic({0x104fb57c0?, 0x1050c49a0?})\n"}
+{"Time":"2026-12-08T17:43:00.373294+02:00","Action":"output","Package":"example.com/gtx/calc","Test":"TestDivPanics","Output":"\t/usr/local/go/src/runtime/panic.go:783 +0x120\n"}
+{"Time":"2026-12-08T17:43:00.373307+02:00","Action":"output","Package":"example.com/gtx/calc","Test":"TestDivPanics","Output":"example.com/gtx/calc.Div(...)\n"}
+{"Time":"2026-12-08T17:43:00.37332+02:00","Action":"output","Package":"example.com/gtx/calc","Test":"TestDivPanics","Output":"\t/work/gtx/calc/calc.go:4\n"}
+{"Time":"2026-12-08T17:43:00.373333+02:00","Action":"output","Package":"example.com/gtx/calc","Test":"TestDivPanics","Output":"example.com/gtx/calc.TestDivPanics(0x14000003c00?)\n"}
+{"Time":"2026-12-08T17:43:00.373346+02:00","Action":"output","Package":"example.com/gtx/calc","Test":"TestDivPanics","Output":"\t/work/gtx/calc/calc_test.go:21 +0x20\n"}
+{"Time":"2026-12-08T17:43:00.373392+02:00","Action":"output","Package":"example.com/gtx/calc","Test":"TestDivPanics","Output":"testing.tRunner(0x14000003c00, 0x104fdcde8)\n"}
+{"Time":"2026-12-08T17:43:00.373407+02:00","Action":"output","Package":"example.com/gtx/calc","Test":"TestDivPanics","Output":"\t/usr/local/go/src/testing/testing.go:1934 +0xc8\n"}
+{"Time":"2026-12-08T17:43:00.37342+02:00","Action":"output","Package":"example.com/gtx/calc","Test":"TestDivPanics","Output":"created by testing.(*T).Run in goroutine 1\n"}
+{"Time":"2026-12-08T17:43:00.373432+02:00","Action":"output","Package":"example.com/gtx/calc","Test":"TestDivPanics","Output":"\t/usr/local/go/src/testing/testing.go:1997 +0x364\n"}
+{"Time":"2026-12-08T17:43:00.374412+02:00","Action":"fail","Package":"example.com/gtx/calc","Test":"TestDivPanics","Elapsed":0}
+{"Time":"2026-12-08T17:43:00.374451+02:00","Action":"output","Package":"example.com/gtx/calc","Output":"FAIL\texample.com/gtx/calc\t0.334s\n"}
+{"Time":"2026-12-08T17:43:00.374487+02:00","Action":"fail","Package":"example.com/gtx/calc","Elapsed":0.334}

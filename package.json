@@ -1,6 +1,6 @@
 {
   "name": "gotest-axi",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "AXI CLI for Go tests: runs go test and go vet and returns only what failed, with file:line, in token-efficient TOON",
   "type": "module",
   "license": "MIT",

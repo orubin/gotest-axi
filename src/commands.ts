@@ -135,6 +135,15 @@ function resolveRun(input: string | undefined): { run: GoRun; label: string; dir
   return { run: parseGoTest(saved.stdout, saved.stderr, saved.dir), label: `last run: ${saved.command} (${saved.finished.slice(0, 16).replace("T", " ")} UTC)`, dir: saved.dir };
 }
 
+function safeRegExp(source: string | undefined): RegExp | undefined {
+  if (!source) return undefined;
+  try {
+    return new RegExp(source);
+  } catch {
+    return undefined;
+  }
+}
+
 /** go's "no packages" messages, phrased the same way every time and without absolute paths. */
 function noPackagesReason(line: string, patterns: string[]): string {
   const rel = line.split(process.cwd()).join(".");
@@ -404,8 +413,14 @@ export async function run(args: string[]): Promise<Out> {
   // A crashed binary never starts the tests after it: ask go which tests exist and name the missing ones.
   const notRun: { package: string; count: number; tests: string }[] = [];
   for (const pk of goRun.packages.filter((x) => x.aborted)) {
-    const listed = await runGo(["test", "-list", ".", ...(str(p, "tags") ? ["-tags", str(p, "tags")!] : []), pk.pkg], process.cwd()).catch(() => undefined);
-    const names = (listed?.stdout ?? "").split("\n").map((l) => l.trim()).filter((l) => /^(Test|Example|Fuzz)\w*$/.test(l));
+    // List only what this run selected: -run's top-level part, minus -skip, so filtered-out tests are not "never ran".
+    const runTop = str(p, "run")?.split("/")[0] || ".";
+    const listed = await runGo(["test", "-list", runTop, ...(str(p, "tags") ? ["-tags", str(p, "tags")!] : []), pk.pkg], process.cwd()).catch(() => undefined);
+    const skip = safeRegExp(str(p, "skip")?.split("/")[0]);
+    const names = (listed?.stdout ?? "")
+      .split("\n")
+      .map((l) => l.trim())
+      .filter((l) => /^(Test|Example|Fuzz)\w*$/.test(l) && !(skip && skip.test(l)));
     const seen = new Set(goRun.tests.filter((t) => t.pkg === pk.pkg).map((t) => t.name.split("/")[0]));
     const missing = names.filter((n) => !seen.has(n));
     if (missing.length) notRun.push({ package: shortPkg(pk.pkg, mod.module), count: missing.length, tests: missing.slice(0, 5).join(" ") + (missing.length > 5 ? ` and ${missing.length - 5} more` : "") });

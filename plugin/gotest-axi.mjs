@@ -21,7 +21,7 @@ var VERSION;
 var init_version = __esm({
   "src/version.ts"() {
     "use strict";
-    VERSION = "0.1.2";
+    VERSION = "0.1.3";
   }
 });
 
@@ -2187,6 +2187,14 @@ function resolveRun(input) {
   }
   return { run: parseGoTest(saved.stdout, saved.stderr, saved.dir), label: `last run: ${saved.command} (${saved.finished.slice(0, 16).replace("T", " ")} UTC)`, dir: saved.dir };
 }
+function safeRegExp(source) {
+  if (!source) return void 0;
+  try {
+    return new RegExp(source);
+  } catch {
+    return void 0;
+  }
+}
 function noPackagesReason(line, patterns) {
   const rel2 = line.split(process.cwd()).join(".");
   let m = /l?stat \S*?\/?([^/\s]+)\/?: (directory not found|no such file or directory)/.exec(rel2);
@@ -2410,8 +2418,10 @@ async function run(args) {
   }
   const notRun = [];
   for (const pk of goRun.packages.filter((x) => x.aborted)) {
-    const listed = await runGo(["test", "-list", ".", ...str(p, "tags") ? ["-tags", str(p, "tags")] : [], pk.pkg], process.cwd()).catch(() => void 0);
-    const names = (listed?.stdout ?? "").split("\n").map((l) => l.trim()).filter((l) => /^(Test|Example|Fuzz)\w*$/.test(l));
+    const runTop = str(p, "run")?.split("/")[0] || ".";
+    const listed = await runGo(["test", "-list", runTop, ...str(p, "tags") ? ["-tags", str(p, "tags")] : [], pk.pkg], process.cwd()).catch(() => void 0);
+    const skip = safeRegExp(str(p, "skip")?.split("/")[0]);
+    const names = (listed?.stdout ?? "").split("\n").map((l) => l.trim()).filter((l) => /^(Test|Example|Fuzz)\w*$/.test(l) && !(skip && skip.test(l)));
     const seen = new Set(goRun.tests.filter((t2) => t2.pkg === pk.pkg).map((t2) => t2.name.split("/")[0]));
     const missing = names.filter((n) => !seen.has(n));
     if (missing.length) notRun.push({ package: shortPkg(pk.pkg, mod.module), count: missing.length, tests: missing.slice(0, 5).join(" ") + (missing.length > 5 ? ` and ${missing.length - 5} more` : "") });

@@ -150,6 +150,17 @@ describe.skipIf(!hasGo)("review regressions", () => {
     expect(r.out).toMatch(/never_ran\[1\]\{package,count,tests\}:\n {2}\.\/cart,1,TestZ/);
   }, 120_000);
 
+  it("does not call tests excluded by --run or --skip 'never ran'", () => {
+    const dir = module();
+    writeFileSync(join(dir, "cart", "crash_test.go"), 'package cart\n\nimport "testing"\n\nfunc TestA(t *testing.T) { panic("boom") }\nfunc TestB(t *testing.T) {}\nfunc TestZ(t *testing.T) {}\n');
+    const env = { GOTEST_AXI_CACHE: join(tmp(), "c") };
+    const onlyA = run(["run", "./cart", "--run", "TestA"], dir, env);
+    expect(onlyA.out).not.toContain("never_ran");
+    const skipZ = run(["run", "./cart", "--skip", "TestZ"], dir, env);
+    expect(skipZ.out).toMatch(/never_ran\[1\]\{package,count,tests\}:\n {2}\.\/cart,\d+,TestB/);
+    expect(skipZ.out).not.toMatch(/never_ran[^]*TestZ/);
+  }, 120_000);
+
   it("phrases go's no-package errors without raw text", () => {
     const dir = module();
     const r = run(["run", "./internal/..."], dir, { GOTEST_AXI_CACHE: join(tmp(), "c") });
@@ -240,7 +251,7 @@ describe("setup hooks", () => {
 
 describe("AXI contract", () => {
   it("prints the bare version", () => {
-    for (const flag of ["--version", "-v", "-V"]) expect(run([flag], tmp()).out.trim()).toBe("0.1.2");
+    for (const flag of ["--version", "-v", "-V"]) expect(run([flag], tmp()).out.trim()).toBe("0.1.3");
   });
 
   it("fails loud on an unknown flag (exit 2), listing valid ones", () => {

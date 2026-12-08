@@ -217,13 +217,18 @@ export function hook(): string {
     if (!mod) return "";
     const saved = loadSaved(mod.root);
     const run = cmd();
-    if (!saved) return `${BIN}: Go module ${mod.module}. Run \`${run} run ./...\` to test it and see only the failures with file:line, \`${run} vet ./...\` for vet.`;
+    if (!saved) {
+      return [
+        `${BIN}: Go module ${mod.module}. To run Go tests here, use \`${run} run <packages>\` instead of \`go test\`: same tests, but it prints only failures and build errors with file:line and the message, without log noise.`,
+        `Then \`${run} show <TestName>\` for one test's output, \`${run} vet <packages>\` instead of \`go vet\`, \`${run} failures --input <file>\` to read a saved go test -json log.`,
+      ].join("\n");
+    }
     const r = parseGoTest(saved.stdout, saved.stderr, saved.dir);
     const c = counts(r);
     const be = buildErrors(r).length;
     return [
       `${BIN}: last \`${saved.command}\` in ${mod.module}: ${c.tests.fail} failed of ${r.tests.length} tests${be ? `, ${plural(be, "build error")}` : ""} (${saved.finished.slice(0, 16).replace("T", " ")} UTC).`,
-      `Run \`${run}\` for the summary, \`${run} failures\` for all of them, \`${run} run ./...\` to test again.`,
+      `Run \`${run}\` for the summary, \`${run} failures\` for all of them. Use \`${run} run <packages>\` instead of \`go test\` to test again.`,
     ].join("\n");
   } catch {
     return "";

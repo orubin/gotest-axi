@@ -82,8 +82,8 @@ describe.skipIf(!hasGo)("gotest-axi against a real module", () => {
 
   it("the hook prints two lines about the last run", () => {
     const r = run(["hook"], dir, env);
-    expect(r.out.trim().split("\n")).toHaveLength(2);
     expect(r.out).toContain("1 failed of 2 tests");
+    expect(r.out).toMatch(/^help\[3\]: /m);
   });
 
   it("vet says 0 findings on clean code", () => {
@@ -135,6 +135,20 @@ describe.skipIf(!hasGo)("review regressions", () => {
     expect(run(["failures"], dir, env).out).toContain("TestTotal");
   }, 120_000);
 
+  it("names a missing package without an absolute path", () => {
+    const dir = module();
+    const r = run(["run", "./nope"], dir, { GOTEST_AXI_CACHE: join(tmp(), "c") });
+    expect(r.out).toContain("no folder named nope");
+    expect(r.out).not.toContain(dir);
+  }, 120_000);
+
+  it("says when a crash stopped a package early", () => {
+    const dir = module();
+    writeFileSync(join(dir, "cart", "crash_test.go"), 'package cart\n\nimport "testing"\n\nfunc TestA(t *testing.T) { panic("boom") }\nfunc TestZ(t *testing.T) {}\n');
+    const r = run(["run", "./cart"], dir, { GOTEST_AXI_CACHE: join(tmp(), "c") });
+    expect(r.out).toContain("stopped early (tests after the crash never ran)");
+  }, 120_000);
+
   it("passes other go test flags after --", () => {
     const dir = module();
     const r = run(["run", "--", "-cover", "./cart"], dir, { GOTEST_AXI_CACHE: join(tmp(), "c") });
@@ -166,7 +180,7 @@ describe("without a Go module", () => {
     writeFileSync(join(dir, "ci.jsonl"), readFileSync(new URL("./fixtures/go125-mixed.jsonl", import.meta.url)));
     writeFileSync(join(dir, "notes.txt"), "nothing to see");
     const r = run(["hook"], dir);
-    expect(r.out).toContain("go test -json log here (ci.jsonl)");
+    expect(r.out).toContain("go test -json log here: ci.jsonl");
     expect(r.out).not.toContain("notes.txt");
   });
 
@@ -203,9 +217,21 @@ describe("without a Go module", () => {
   });
 });
 
+describe("setup hooks", () => {
+  it("installs once, then says nothing changed", () => {
+    const home = tmp();
+    const env = { HOME: home, USERPROFILE: home };
+    const first = run(["setup", "hooks"], tmp(), env);
+    expect(first.code).toBe(0);
+    expect(first.out).toMatch(/installed or already up to date in [1-3] of 3 agents/);
+    const second = run(["setup", "hooks"], tmp(), env);
+    expect(second.out).toContain("hooks already up to date (user scope): nothing changed");
+  });
+});
+
 describe("AXI contract", () => {
   it("prints the bare version", () => {
-    for (const flag of ["--version", "-v", "-V"]) expect(run([flag], tmp()).out.trim()).toBe("0.1.0");
+    for (const flag of ["--version", "-v", "-V"]) expect(run([flag], tmp()).out.trim()).toBe("0.1.1");
   });
 
   it("fails loud on an unknown flag (exit 2), listing valid ones", () => {

@@ -1,6 +1,6 @@
 {
   "name": "gotest-axi",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "AXI CLI for Go tests: runs go test and go vet and returns only what failed, with file:line, in token-efficient TOON",
   "type": "module",
   "license": "MIT",
@@ -47,6 +47,7 @@
     "skill:check": "tsx scripts/build-skill.ts --check"
   },
   "dependencies": {
+    "@toon-format/toon": "^2.3.1",
     "axi-sdk-js": "^0.1.14"
   },
   "devDependencies": {

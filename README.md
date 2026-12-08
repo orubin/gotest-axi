@@ -163,6 +163,10 @@ findings[1]{at,analyzer,message}:
 
 Every command has `--help`. An unknown flag fails with exit code 2 and lists the valid flags.
 
+**Exit codes.** `0` means the command ran, so read `result`: `FAIL` means tests failed. `1` means it could not run (no module, no `go`). `2` is a usage error. Agents read the output, and the output always says `result: ok` or `result: FAIL`. Use `go test` itself when a shell script needs a failing exit code.
+
+**Session hooks.** The hook shows the last run at session start. It doesn't capture anything at session end, because the tool keeps no session state beyond the saved run. In a development checkout, help lines name `gotest-axi.js`, the file node runs. An installed package says `gotest-axi`.
+
 ## Where data goes
 
 The tool only runs `go` in your module. It saves the raw output of the last `run` under `~/.cache/gotest-axi/` (or `GOTEST_AXI_CACHE`), one file per module, so `failures`, `show` and `slow` can read it. Its only network call is to npm, and only when you run `update`. `go` itself may download modules or a toolchain, as it always does.
@@ -171,7 +175,7 @@ The tool only runs `go` in your module. It saves the raw output of the last `run
 
 ```sh
 npm ci
-npm run check              # build, skill and bundle freshness, and the tests (they need `go` on PATH)
+npm run check              # build, skill and bundle freshness, 48 tests (they need `go` on PATH)
 npm run build:skill        # regenerate skills/gotest-axi/SKILL.md from the CLI help
 npm run build:plugin       # regenerate plugin/gotest-axi.mjs (the plugin's bundled CLI)
 claude plugin validate .

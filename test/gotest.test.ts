@@ -39,7 +39,8 @@ describe("parseGoTest on Go 1.25 output (build failure + failing tests + panic)"
 describe("parseGoTest on Go 1.27 output", () => {
   it("reads build failures, including a vet failure during go test", () => {
     const run = parseGoTest(fixture("go127-buildfail.jsonl"), "", CWD);
-    expect(run.packages.every((p) => p.status === "build-failed")).toBe(true);
+    const byPkg = Object.fromEntries(run.packages.map((p) => [p.pkg, p.status]));
+    expect(byPkg).toEqual({ "example.com/gtx/broken": "build-failed", "example.com/gtx/calc": "vet-failed" });
     expect(buildErrors(run).map((b) => b.at).sort()).toEqual(["broken/broken.go:3:23", "calc/calc.go:8:47"]);
   });
 });
@@ -138,6 +139,26 @@ describe("parseGoTest edge cases", () => {
     expect(failures(parseGoTest(text), "/work")).toEqual([
       expect.objectContaining({ test: "TestMap/nil_input", at: "p/mapper.go:16", message: expect.stringContaining("nil pointer dereference") }),
     ]);
+  });
+
+  it("marks a package whose binary died, since later tests never started", () => {
+    const text = [
+      ev({ Action: "output", Package: "p", Test: "TestPanic", Output: "panic: boom\n" }),
+      ev({ Action: "fail", Package: "p", Test: "TestPanic", Elapsed: 0 }),
+      ev({ Action: "fail", Package: "p", Elapsed: 0 }),
+    ].join("\n");
+    expect(parseGoTest(text).packages[0].aborted).toBe("panic: boom");
+  });
+
+  it("skips go test's generated _testmain.go when locating a timeout", () => {
+    const out = (o: string) => ev({ Action: "output", Package: "p", Test: "TestSlow", Output: o });
+    const text = [
+      out("panic: test timed out after 1s\n"),
+      out("\t/tmp/go-build1/b001/_testmain.go:53 +0x1c\n"),
+      out("\t/work/p/slow_test.go:9 +0x20\n"),
+      ev({ Action: "fail", Package: "p", Test: "TestSlow", Elapsed: 1 }),
+    ].join("\n");
+    expect(failures(parseGoTest(text), "/work")[0].at).toBe("p/slow_test.go:9");
   });
 
   it("marks a package with no test files", () => {

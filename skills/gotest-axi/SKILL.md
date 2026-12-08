@@ -31,6 +31,7 @@ commands[7]{command,description}:
   slow,"the slowest tests and packages of the last run"
   vet,"go vet -json: findings with file:line, by analyzer"
   setup,"setup hooks: show the home view at the start of Claude Code, Codex and OpenCode sessions"
+Exit codes: 0 when the command ran (read `result`: FAIL means tests failed), 1 when it could not run, 2 for a usage error.
 examples:
   npx -y gotest-axi
   npx -y gotest-axi run ./...

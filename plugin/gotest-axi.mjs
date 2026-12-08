@@ -21,7 +21,7 @@ var VERSION;
 var init_version = __esm({
   "src/version.ts"() {
     "use strict";
-    VERSION = "0.1.0";
+    VERSION = "0.1.1";
   }
 });
 
@@ -1850,13 +1850,15 @@ function parseGoTest(jsonl, stderr = "", cwd = process.cwd()) {
     if (!started && e.Time) started = e.Time;
     if (e.Action === "build-output" && e.ImportPath) {
       const p2 = pkgOf(stripTestSuffix(e.ImportPath));
+      if (/^# \[/.test(e.Output ?? "")) p2.vet = true;
       const d = diagnostic(e.Output ?? "", cwd);
       if (d) p2.buildErrors.push(d);
       else if (e.Output && !e.Output.startsWith("#")) p2.output.push(e.Output.replace(/\n$/, ""));
       continue;
     }
     if (e.Action === "build-fail" && e.ImportPath) {
-      pkgOf(stripTestSuffix(e.ImportPath)).status = "build-failed";
+      const p2 = pkgOf(stripTestSuffix(e.ImportPath));
+      p2.status = p2.vet ? "vet-failed" : "build-failed";
       continue;
     }
     if (!e.Package) continue;
@@ -1865,7 +1867,7 @@ function parseGoTest(jsonl, stderr = "", cwd = process.cwd()) {
       if (e.Action === "output" && e.Output) p.output.push(e.Output.replace(/\n$/, ""));
       if (e.Action === "pass") p.status = "ok";
       if (e.Action === "skip") p.status = "no-tests";
-      if (e.Action === "fail") p.status = e.FailedBuild || p.status === "build-failed" ? "build-failed" : "fail";
+      if (e.Action === "fail") p.status = p.status === "vet-failed" ? "vet-failed" : e.FailedBuild || p.status === "build-failed" ? "build-failed" : "fail";
       if (e.Elapsed !== void 0) p.elapsed = e.Elapsed;
       continue;
     }
@@ -1882,6 +1884,12 @@ function parseGoTest(jsonl, stderr = "", cwd = process.cwd()) {
       if (t.status !== "fail") t.status = e.Action;
       t.elapsed = Math.max(t.elapsed, e.Elapsed ?? 0);
     }
+  }
+  for (const p of pkgs.values()) {
+    if (p.status !== "fail") continue;
+    const all = [...p.output, ...[...tests.values()].filter((t) => t.pkg === p.pkg).flatMap((t) => t.output)];
+    const cause = all.find((l) => /^panic: |^panic: test timed out|test timed out after|^exit status \d+$|os\.Exit/.test(l.trim()));
+    if (cause) p.aborted = cause.trim().slice(0, 160);
   }
   const stderrErrors = [];
   for (const line of stderr.split("\n")) {
@@ -1991,13 +1999,13 @@ function ancestors(t, run2) {
 function isGoRuntime(file, goroot) {
   const f = file.replace(/\\/g, "/");
   if (goroot && f.startsWith(goroot.replace(/\\/g, "/"))) return true;
-  return /\/src\/(runtime|testing|reflect|sync)\//.test(f) || /\/go\/src\/[a-z]+\//.test(f) || f.includes("/pkg/mod/");
+  return /\/src\/(runtime|testing|reflect|sync)\//.test(f) || /\/go\/src\/[a-z]+\//.test(f) || f.includes("/pkg/mod/") || f.endsWith("_testmain.go");
 }
 function signature(message) {
   return message.replace(/0x[0-9a-f]+/gi, "<addr>").replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, "<id>").replace(/\d+(\.\d+)?/g, "N").replace(/\s+/g, " ").trim().slice(0, 160);
 }
 function counts(run2) {
-  const packages = { ok: 0, fail: 0, "build-failed": 0, "no-tests": 0, unfinished: 0 };
+  const packages = { ok: 0, fail: 0, "build-failed": 0, "vet-failed": 0, "no-tests": 0, unfinished: 0 };
   for (const p of run2.packages) packages[p.status] += 1;
   const tests = { pass: 0, fail: 0, skip: 0, unfinished: 0 };
   for (const t of run2.tests) tests[t.status] += 1;
@@ -2105,7 +2113,7 @@ var init_util = __esm({
 // src/commands.ts
 import { spawn as spawn2 } from "node:child_process";
 import { createHash } from "node:crypto";
-import { closeSync, existsSync as existsSync3, mkdirSync as mkdirSync2, openSync, readdirSync, readFileSync as readFileSync3, readSync, realpathSync as realpathSync4, writeFileSync as writeFileSync2 } from "node:fs";
+import { closeSync, existsSync as existsSync3, mkdirSync as mkdirSync2, openSync, readdirSync, readFileSync as readFileSync3, readSync, realpathSync as realpathSync4, renameSync, writeFileSync as writeFileSync2 } from "node:fs";
 import { homedir as homedir3, tmpdir } from "node:os";
 import { delimiter as delimiter2, dirname as dirname3, join as join3 } from "node:path";
 function cmd() {
@@ -2146,7 +2154,9 @@ function saveRun(root, run2) {
   try {
     const f = cacheFile(root);
     mkdirSync2(dirname3(f), { recursive: true });
-    writeFileSync2(f, JSON.stringify(run2));
+    const tmp = `${f}.${process.pid}.tmp`;
+    writeFileSync2(tmp, JSON.stringify(run2));
+    renameSync(tmp, f);
   } catch {
   }
 }
@@ -2187,6 +2197,9 @@ function totals(run2) {
   const c = counts(run2);
   const pk = [`${c.packages.ok} ok`, `${c.packages.fail} failed`];
   if (c.packages["build-failed"]) pk.push(`${c.packages["build-failed"]} did not build`);
+  if (c.packages["vet-failed"]) pk.push(`${c.packages["vet-failed"]} failed go test's vet check`);
+  const aborted = run2.packages.filter((p) => p.aborted).length;
+  if (aborted) pk.push(`${aborted} stopped early (tests after the crash never ran)`);
   if (c.packages["no-tests"]) pk.push(`${c.packages["no-tests"]} without tests`);
   if (c.packages.unfinished) pk.push(`${c.packages.unfinished} unfinished`);
   const ts = [`${c.tests.pass} passed`, `${c.tests.fail} failed`, `${c.tests.skip} skipped`];
@@ -2200,7 +2213,7 @@ function shortPkg(pkg, mod) {
 }
 function brokenPackages(run2, fails) {
   const withCause = /* @__PURE__ */ new Set([...fails.map((f) => f.pkg), ...buildErrors(run2).map((b) => b.pkg ?? "")]);
-  return run2.packages.filter((p) => (p.status === "fail" || p.status === "unfinished" || p.status === "build-failed") && !withCause.has(p.pkg)).map((p) => ({
+  return run2.packages.filter((p) => (p.status === "fail" || p.status === "unfinished" || p.status === "build-failed" || p.status === "vet-failed") && !withCause.has(p.pkg)).map((p) => ({
     pkg: p.pkg,
     status: p.status,
     tail: truncate(p.output.filter((l) => l.trim() && !/^(FAIL|ok)\s/.test(l.trim())).slice(-5).join(" | ") || "no output", 300).text
@@ -2295,19 +2308,24 @@ function hook() {
     const saved = loadSaved(mod.root);
     const run2 = cmd();
     if (!saved) {
-      return [
-        `${BIN}: Go module ${mod.module}. To run Go tests here, use \`${run2} run <packages>\` instead of \`go test\`: same tests, but it prints only failures and build errors with file:line and the message, without log noise.`,
-        `Then \`${run2} show <TestName>\` for one test's output, \`${run2} vet <packages>\` instead of \`go vet\`, \`${run2} failures --input <file>\` to read a saved go test -json log. Other go test flags go after \`--\`: \`${run2} run -- -bench . ./pkg\`.`
-      ].join("\n");
+      return encode({
+        gotest: `Go module ${mod.module}. To run Go tests here, use \`${run2} run <packages>\` instead of \`go test\`: same tests, but only failures and build errors with file:line and message, no log noise`,
+        help: [
+          `Run \`${run2} show <TestName>\` for one test's output`,
+          `Run \`${run2} vet <packages>\` instead of \`go vet\``,
+          `Run \`${run2} failures --input <file>\` to read a saved go test -json log`,
+          `Other go test flags go after --: \`${run2} run -- -bench . ./pkg\``
+        ]
+      });
     }
     const r = parseGoTest(saved.stdout, saved.stderr, saved.dir);
     const c = counts(r);
     const be = buildErrors(r).length;
     const broken = brokenPackages(r, failures(r, saved.dir)).length;
-    return [
-      `${BIN}: last \`${saved.command}\` in ${mod.module}: ${c.tests.fail} failed of ${r.tests.length} tests${be ? `, ${plural(be, "build error")}` : ""}${broken ? `, ${plural(broken, "package")} failed outside any test` : ""} (${saved.finished.slice(0, 16).replace("T", " ")} UTC).`,
-      `Run \`${run2}\` for the summary, \`${run2} failures\` for all of them. Use \`${run2} run <packages>\` instead of \`go test\` to test again.`
-    ].join("\n");
+    return encode({
+      gotest: `last \`${saved.command}\` in ${mod.module}: ${c.tests.fail} failed of ${r.tests.length} tests${be ? `, ${plural(be, "build error")}` : ""}${broken ? `, ${plural(broken, "package")} failed outside any test` : ""} (${saved.finished.slice(0, 16).replace("T", " ")} UTC)`,
+      help: [`Run \`${run2}\` for the summary`, `Run \`${run2} failures\` for all of them`, `Use \`${run2} run <packages>\` instead of \`go test\` to test again`]
+    });
   } catch {
     return "";
   }
@@ -2334,7 +2352,10 @@ function logsHint() {
     return "";
   }
   if (!logs.length) return "";
-  return `${BIN}: go test -json log here (${logs.slice(0, 3).join(", ")}). To read it, use \`${cmd()} failures --input <file>\` instead of parsing the JSON: failed tests with file:line and message, build errors, shared causes.`;
+  return encode({
+    gotest: `go test -json log here: ${logs.slice(0, 3).join(", ")}`,
+    help: [`Use \`${cmd()} failures --input <file>\` instead of parsing the JSON: failed tests with file:line and message, build errors, shared causes`]
+  });
 }
 function runGo(args, cwd) {
   const started = Date.now();
@@ -2371,7 +2392,8 @@ async function run(args) {
   const setupOnly = goRun.packages.length > 0 && goRun.packages.every((x) => x.output.some((l) => l.includes("[setup failed]")));
   if (goRun.packages.length === 0 || setupOnly) {
     const first = setupOnly ? goRun.packages.flatMap((x) => x.output).find((l) => l.trim() && !l.includes("[setup failed]")) ?? "" : r.stderr.trim().split("\n")[0] ?? "";
-    throw new AxiError(`go test ran no packages${first ? `: ${first}` : ""}`, "NO_PACKAGES", [
+    const reason = first.split(process.cwd()).join(".").replace(/^stat \S*?\/?([^/\s]+): directory not found$/, "no folder named $1");
+    throw new AxiError(`go test ran no packages${reason ? `: ${reason}` : ""}`, "NO_PACKAGES", [
       "Check the package pattern, for example `./...` or `./internal/...`"
     ]);
   }
@@ -2490,8 +2512,14 @@ async function setup(args) {
   }
   const scope = bool(p, "project") ? "project" : "user";
   const errors = [];
+  const before = sessionStartHookStatus({ scope, marker: BIN });
+  const snapshot = (st) => [st.claude.path, st.codex.path, st.opencode.path].map((f) => f && existsSync3(f) ? readFileSync3(f, "utf8") : "").join("\0");
+  const was = snapshot(before);
   await installSessionStartHooks({ scope, marker: BIN, binaryNames: [BIN], distEntrypoints: [`dist/bin/${BIN}.js`], onError: (m) => errors.push(m) });
   const status = sessionStartHookStatus({ scope, marker: BIN });
+  if (!errors.length && snapshot(status) === was && [status.claude, status.codex, status.opencode].some((x) => x.installed)) {
+    return { setup: `hooks already up to date (${scope} scope): nothing changed` };
+  }
   const installed = [status.claude, status.codex, status.opencode].filter((s) => s.installed).length;
   if (installed === 0) {
     throw new AxiError(`no session hook was installed (${scope} scope)`, "SETUP_FAILED", [...errors.slice(0, 3), `Install the CLI globally first: \`npm i -g ${BIN}\``]);
@@ -2510,6 +2538,7 @@ var BIN, SPECS, cached, fileIndex;
 var init_commands = __esm({
   "src/commands.ts"() {
     "use strict";
+    init_dist();
     init_dist2();
     init_args();
     init_gotest();
@@ -2590,6 +2619,7 @@ commands[7]{command,description}:
   slow,"the slowest tests and packages of the last run"
   vet,"go vet -json: findings with file:line, by analyzer"
   setup,"setup hooks: show the home view at the start of Claude Code, Codex and OpenCode sessions"
+Exit codes: 0 when the command ran (read \`result\`: FAIL means tests failed), 1 when it could not run, 2 for a usage error.
 examples:
   ${BIN}
   ${BIN} run ./...

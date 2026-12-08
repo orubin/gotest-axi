@@ -1,8 +1,9 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
+import { encode } from "@toon-format/toon";
 import { AxiError, installSessionStartHooks, sessionStartHookStatus } from "axi-sdk-js";
 import { bool, num, parseArgs, str, type CommandSpec } from "./args.js";
 import { buildErrors, counts, failures, parseGoTest, parseVet, type Failure, type GoRun } from "./gotest.js";
@@ -95,7 +96,10 @@ function saveRun(root: string, run: SavedRun): void {
   try {
     const f = cacheFile(root);
     mkdirSync(dirname(f), { recursive: true });
-    writeFileSync(f, JSON.stringify(run));
+    // Write then rename, so a hook reading the cache at the same moment never sees half a file.
+    const tmp = `${f}.${process.pid}.tmp`;
+    writeFileSync(tmp, JSON.stringify(run));
+    renameSync(tmp, f);
   } catch {
     // the cache is a convenience: a read-only home must not fail the run
   }
@@ -146,6 +150,9 @@ function totals(run: GoRun): { packages: string; tests: string } {
   const c = counts(run);
   const pk = [`${c.packages.ok} ok`, `${c.packages.fail} failed`];
   if (c.packages["build-failed"]) pk.push(`${c.packages["build-failed"]} did not build`);
+  if (c.packages["vet-failed"]) pk.push(`${c.packages["vet-failed"]} failed go test's vet check`);
+  const aborted = run.packages.filter((p) => p.aborted).length;
+  if (aborted) pk.push(`${aborted} stopped early (tests after the crash never ran)`);
   if (c.packages["no-tests"]) pk.push(`${c.packages["no-tests"]} without tests`);
   if (c.packages.unfinished) pk.push(`${c.packages.unfinished} unfinished`);
   const ts = [`${c.tests.pass} passed`, `${c.tests.fail} failed`, `${c.tests.skip} skipped`];
@@ -166,7 +173,7 @@ function shortPkg(pkg: string, mod?: string): string {
 function brokenPackages(run: GoRun, fails: Failure[]): { pkg: string; status: string; tail: string }[] {
   const withCause = new Set([...fails.map((f) => f.pkg), ...buildErrors(run).map((b) => b.pkg ?? "")]);
   return run.packages
-    .filter((p) => (p.status === "fail" || p.status === "unfinished" || p.status === "build-failed") && !withCause.has(p.pkg))
+    .filter((p) => (p.status === "fail" || p.status === "unfinished" || p.status === "build-failed" || p.status === "vet-failed") && !withCause.has(p.pkg))
     .map((p) => ({
       pkg: p.pkg,
       status: p.status,
@@ -281,19 +288,24 @@ export function hook(): string {
     const saved = loadSaved(mod.root);
     const run = cmd();
     if (!saved) {
-      return [
-        `${BIN}: Go module ${mod.module}. To run Go tests here, use \`${run} run <packages>\` instead of \`go test\`: same tests, but it prints only failures and build errors with file:line and the message, without log noise.`,
-        `Then \`${run} show <TestName>\` for one test's output, \`${run} vet <packages>\` instead of \`go vet\`, \`${run} failures --input <file>\` to read a saved go test -json log. Other go test flags go after \`--\`: \`${run} run -- -bench . ./pkg\`.`,
-      ].join("\n");
+      return encode({
+        gotest: `Go module ${mod.module}. To run Go tests here, use \`${run} run <packages>\` instead of \`go test\`: same tests, but only failures and build errors with file:line and message, no log noise`,
+        help: [
+          `Run \`${run} show <TestName>\` for one test's output`,
+          `Run \`${run} vet <packages>\` instead of \`go vet\``,
+          `Run \`${run} failures --input <file>\` to read a saved go test -json log`,
+          `Other go test flags go after --: \`${run} run -- -bench . ./pkg\``,
+        ],
+      });
     }
     const r = parseGoTest(saved.stdout, saved.stderr, saved.dir);
     const c = counts(r);
     const be = buildErrors(r).length;
     const broken = brokenPackages(r, failures(r, saved.dir)).length;
-    return [
-      `${BIN}: last \`${saved.command}\` in ${mod.module}: ${c.tests.fail} failed of ${r.tests.length} tests${be ? `, ${plural(be, "build error")}` : ""}${broken ? `, ${plural(broken, "package")} failed outside any test` : ""} (${saved.finished.slice(0, 16).replace("T", " ")} UTC).`,
-      `Run \`${run}\` for the summary, \`${run} failures\` for all of them. Use \`${run} run <packages>\` instead of \`go test\` to test again.`,
-    ].join("\n");
+    return encode({
+      gotest: `last \`${saved.command}\` in ${mod.module}: ${c.tests.fail} failed of ${r.tests.length} tests${be ? `, ${plural(be, "build error")}` : ""}${broken ? `, ${plural(broken, "package")} failed outside any test` : ""} (${saved.finished.slice(0, 16).replace("T", " ")} UTC)`,
+      help: [`Run \`${run}\` for the summary`, `Run \`${run} failures\` for all of them`, `Use \`${run} run <packages>\` instead of \`go test\` to test again`],
+    });
   } catch {
     return "";
   }
@@ -324,7 +336,10 @@ function logsHint(): string {
     return "";
   }
   if (!logs.length) return "";
-  return `${BIN}: go test -json log here (${logs.slice(0, 3).join(", ")}). To read it, use \`${cmd()} failures --input <file>\` instead of parsing the JSON: failed tests with file:line and message, build errors, shared causes.`;
+  return encode({
+    gotest: `go test -json log here: ${logs.slice(0, 3).join(", ")}`,
+    help: [`Use \`${cmd()} failures --input <file>\` instead of parsing the JSON: failed tests with file:line and message, build errors, shared causes`],
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -368,7 +383,8 @@ export async function run(args: string[]): Promise<Out> {
     const first = setupOnly
       ? goRun.packages.flatMap((x) => x.output).find((l) => l.trim() && !l.includes("[setup failed]")) ?? ""
       : (r.stderr.trim().split("\n")[0] ?? "");
-    throw new AxiError(`go test ran no packages${first ? `: ${first}` : ""}`, "NO_PACKAGES", [
+    const reason = first.split(process.cwd()).join(".").replace(/^stat \S*?\/?([^/\s]+): directory not found$/, "no folder named $1");
+    throw new AxiError(`go test ran no packages${reason ? `: ${reason}` : ""}`, "NO_PACKAGES", [
       "Check the package pattern, for example `./...` or `./internal/...`",
     ]);
   }
@@ -498,8 +514,14 @@ export async function setup(args: string[]): Promise<Out> {
   }
   const scope = bool(p, "project") ? "project" : "user";
   const errors: string[] = [];
+  const before = sessionStartHookStatus({ scope, marker: BIN });
+  const snapshot = (st: typeof before) => [st.claude.path, st.codex.path, st.opencode.path].map((f) => (f && existsSync(f) ? readFileSync(f, "utf8") : "")).join("\u0000");
+  const was = snapshot(before);
   await installSessionStartHooks({ scope, marker: BIN, binaryNames: [BIN], distEntrypoints: [`dist/bin/${BIN}.js`], onError: (m) => errors.push(m) });
   const status = sessionStartHookStatus({ scope, marker: BIN });
+  if (!errors.length && snapshot(status) === was && [status.claude, status.codex, status.opencode].some((x) => x.installed)) {
+    return { setup: `hooks already up to date (${scope} scope): nothing changed` };
+  }
   const installed = [status.claude, status.codex, status.opencode].filter((s) => s.installed).length;
   if (installed === 0) {
     throw new AxiError(`no session hook was installed (${scope} scope)`, "SETUP_FAILED", [...errors.slice(0, 3), `Install the CLI globally first: \`npm i -g ${BIN}\``]);

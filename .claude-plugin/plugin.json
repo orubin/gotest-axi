@@ -1,6 +1,6 @@
 {
   "name": "gotest-axi",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Go tests for agents: runs go test and go vet and returns only what failed, with file:line, in token-efficient TOON. Shows the last run's failures at session start.",
   "author": {
     "name": "Or Rubin",

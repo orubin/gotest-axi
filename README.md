@@ -175,7 +175,7 @@ The tool only runs `go` in your module. It saves the raw output of the last `run
 
 ```sh
 npm ci
-npm run check              # build, skill and bundle freshness, 48 tests (they need `go` on PATH)
+npm run check              # build, skill and bundle freshness, 49 tests (they need `go` on PATH)
 npm run build:skill        # regenerate skills/gotest-axi/SKILL.md from the CLI help
 npm run build:plugin       # regenerate plugin/gotest-axi.mjs (the plugin's bundled CLI)
 claude plugin validate .

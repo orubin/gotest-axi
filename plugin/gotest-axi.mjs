@@ -21,7 +21,7 @@ var VERSION;
 var init_version = __esm({
   "src/version.ts"() {
     "use strict";
-    VERSION = "0.1.1";
+    VERSION = "0.1.2";
   }
 });
 
@@ -2187,6 +2187,17 @@ function resolveRun(input) {
   }
   return { run: parseGoTest(saved.stdout, saved.stderr, saved.dir), label: `last run: ${saved.command} (${saved.finished.slice(0, 16).replace("T", " ")} UTC)`, dir: saved.dir };
 }
+function noPackagesReason(line, patterns) {
+  const rel2 = line.split(process.cwd()).join(".");
+  let m = /l?stat \S*?\/?([^/\s]+)\/?: (directory not found|no such file or directory)/.exec(rel2);
+  if (m) return `no folder named ${m[1]}`;
+  m = /"([^"]+)" matched no packages/.exec(rel2);
+  if (m) return `no Go packages match ${m[1]}`;
+  m = /(?:cannot find package|package) "?([^"\s]+)"? (?:is not in std|.*not found|in any of)/.exec(rel2);
+  if (m) return `no package named ${m[1]}`;
+  if (/no Go files/.test(rel2)) return `no Go files in ${patterns.join(" ")}`;
+  return rel2 ? `${patterns.join(" ")}: ${rel2.replace(/^go: (warning: )?/, "")}` : `nothing to test in ${patterns.join(" ")}`;
+}
 function readText(path) {
   const buf = readFileSync3(path);
   if (buf[0] === 255 && buf[1] === 254) return buf.subarray(2).toString("utf16le");
@@ -2392,10 +2403,18 @@ async function run(args) {
   const setupOnly = goRun.packages.length > 0 && goRun.packages.every((x) => x.output.some((l) => l.includes("[setup failed]")));
   if (goRun.packages.length === 0 || setupOnly) {
     const first = setupOnly ? goRun.packages.flatMap((x) => x.output).find((l) => l.trim() && !l.includes("[setup failed]")) ?? "" : r.stderr.trim().split("\n")[0] ?? "";
-    const reason = first.split(process.cwd()).join(".").replace(/^stat \S*?\/?([^/\s]+): directory not found$/, "no folder named $1");
+    const reason = noPackagesReason(first, pkgs);
     throw new AxiError(`go test ran no packages${reason ? `: ${reason}` : ""}`, "NO_PACKAGES", [
       "Check the package pattern, for example `./...` or `./internal/...`"
     ]);
+  }
+  const notRun = [];
+  for (const pk of goRun.packages.filter((x) => x.aborted)) {
+    const listed = await runGo(["test", "-list", ".", ...str(p, "tags") ? ["-tags", str(p, "tags")] : [], pk.pkg], process.cwd()).catch(() => void 0);
+    const names = (listed?.stdout ?? "").split("\n").map((l) => l.trim()).filter((l) => /^(Test|Example|Fuzz)\w*$/.test(l));
+    const seen = new Set(goRun.tests.filter((t2) => t2.pkg === pk.pkg).map((t2) => t2.name.split("/")[0]));
+    const missing = names.filter((n) => !seen.has(n));
+    if (missing.length) notRun.push({ package: shortPkg(pk.pkg, mod.module), count: missing.length, tests: missing.slice(0, 5).join(" ") + (missing.length > 5 ? ` and ${missing.length - 5} more` : "") });
   }
   saveRun(mod.root, { dir: process.cwd(), command, finished: (/* @__PURE__ */ new Date()).toISOString(), seconds: r.seconds, exitCode: r.code, stdout: r.stdout, stderr: r.stderr });
   const t = totals(goRun);
@@ -2407,6 +2426,7 @@ async function run(args) {
   const out = { command, took: formatDuration(r.seconds * 1e3), result: failed ? "FAIL" : "ok", packages: t.packages, tests: t.tests };
   if (be.length) out.build_errors = buildRows(goRun, mod.module, limit);
   if (broken.length) out.package_failures = broken.slice(0, limit).map((b) => ({ package: shortPkg(b.pkg, mod.module), status: b.status, output: b.tail }));
+  if (notRun.length) out.never_ran = notRun;
   if (fails.length) out.failures = failureRows(fails, mod.module, limit);
   if (!failed && goRun.tests.length) {
     out.slowest = [...goRun.tests].filter((x) => !x.name.includes("/")).sort((a, b) => b.elapsed - a.elapsed).slice(0, 3).map((x) => ({ test: x.name, package: shortPkg(x.pkg, mod.module), took: formatDuration(x.elapsed * 1e3) }));
@@ -2518,7 +2538,7 @@ async function setup(args) {
   await installSessionStartHooks({ scope, marker: BIN, binaryNames: [BIN], distEntrypoints: [`dist/bin/${BIN}.js`], onError: (m) => errors.push(m) });
   const status = sessionStartHookStatus({ scope, marker: BIN });
   if (!errors.length && snapshot(status) === was && [status.claude, status.codex, status.opencode].some((x) => x.installed)) {
-    return { setup: `hooks already up to date (${scope} scope): nothing changed` };
+    return "";
   }
   const installed = [status.claude, status.codex, status.opencode].filter((s) => s.installed).length;
   if (installed === 0) {

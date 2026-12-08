@@ -135,6 +135,19 @@ function resolveRun(input: string | undefined): { run: GoRun; label: string; dir
   return { run: parseGoTest(saved.stdout, saved.stderr, saved.dir), label: `last run: ${saved.command} (${saved.finished.slice(0, 16).replace("T", " ")} UTC)`, dir: saved.dir };
 }
 
+/** go's "no packages" messages, phrased the same way every time and without absolute paths. */
+function noPackagesReason(line: string, patterns: string[]): string {
+  const rel = line.split(process.cwd()).join(".");
+  let m = /l?stat \S*?\/?([^/\s]+)\/?: (directory not found|no such file or directory)/.exec(rel);
+  if (m) return `no folder named ${m[1]}`;
+  m = /"([^"]+)" matched no packages/.exec(rel);
+  if (m) return `no Go packages match ${m[1]}`;
+  m = /(?:cannot find package|package) "?([^"\s]+)"? (?:is not in std|.*not found|in any of)/.exec(rel);
+  if (m) return `no package named ${m[1]}`;
+  if (/no Go files/.test(rel)) return `no Go files in ${patterns.join(" ")}`;
+  return rel ? `${patterns.join(" ")}: ${rel.replace(/^go: (warning: )?/, "")}` : `nothing to test in ${patterns.join(" ")}`;
+}
+
 /** A log file as text: UTF-8, or UTF-16 with a BOM (what Windows PowerShell 5.1 writes with `>`). */
 export function readText(path: string): string {
   const buf = readFileSync(path);
@@ -383,10 +396,19 @@ export async function run(args: string[]): Promise<Out> {
     const first = setupOnly
       ? goRun.packages.flatMap((x) => x.output).find((l) => l.trim() && !l.includes("[setup failed]")) ?? ""
       : (r.stderr.trim().split("\n")[0] ?? "");
-    const reason = first.split(process.cwd()).join(".").replace(/^stat \S*?\/?([^/\s]+): directory not found$/, "no folder named $1");
+    const reason = noPackagesReason(first, pkgs);
     throw new AxiError(`go test ran no packages${reason ? `: ${reason}` : ""}`, "NO_PACKAGES", [
       "Check the package pattern, for example `./...` or `./internal/...`",
     ]);
+  }
+  // A crashed binary never starts the tests after it: ask go which tests exist and name the missing ones.
+  const notRun: { package: string; count: number; tests: string }[] = [];
+  for (const pk of goRun.packages.filter((x) => x.aborted)) {
+    const listed = await runGo(["test", "-list", ".", ...(str(p, "tags") ? ["-tags", str(p, "tags")!] : []), pk.pkg], process.cwd()).catch(() => undefined);
+    const names = (listed?.stdout ?? "").split("\n").map((l) => l.trim()).filter((l) => /^(Test|Example|Fuzz)\w*$/.test(l));
+    const seen = new Set(goRun.tests.filter((t) => t.pkg === pk.pkg).map((t) => t.name.split("/")[0]));
+    const missing = names.filter((n) => !seen.has(n));
+    if (missing.length) notRun.push({ package: shortPkg(pk.pkg, mod.module), count: missing.length, tests: missing.slice(0, 5).join(" ") + (missing.length > 5 ? ` and ${missing.length - 5} more` : "") });
   }
   saveRun(mod.root, { dir: process.cwd(), command, finished: new Date().toISOString(), seconds: r.seconds, exitCode: r.code, stdout: r.stdout, stderr: r.stderr });
   const t = totals(goRun);
@@ -398,6 +420,7 @@ export async function run(args: string[]): Promise<Out> {
   const out: Out = { command, took: formatDuration(r.seconds * 1000), result: failed ? "FAIL" : "ok", packages: t.packages, tests: t.tests };
   if (be.length) out.build_errors = buildRows(goRun, mod.module, limit);
   if (broken.length) out.package_failures = broken.slice(0, limit).map((b) => ({ package: shortPkg(b.pkg, mod.module), status: b.status, output: b.tail }));
+  if (notRun.length) out.never_ran = notRun;
   if (fails.length) out.failures = failureRows(fails, mod.module, limit);
   if (!failed && goRun.tests.length) {
     out.slowest = [...goRun.tests]
@@ -503,7 +526,7 @@ export async function vet(args: string[]): Promise<Out | string> {
   return out;
 }
 
-export async function setup(args: string[]): Promise<Out> {
+export async function setup(args: string[]): Promise<Out | string> {
   const p = parseArgs(args, SPECS.setup);
   if (p.positionals[0] !== "hooks") {
     throw new AxiError(`unknown setup target "${p.positionals[0] ?? ""}"`, "VALIDATION_ERROR", [`Run \`${cmd()} setup hooks\``]);
@@ -520,7 +543,7 @@ export async function setup(args: string[]): Promise<Out> {
   await installSessionStartHooks({ scope, marker: BIN, binaryNames: [BIN], distEntrypoints: [`dist/bin/${BIN}.js`], onError: (m) => errors.push(m) });
   const status = sessionStartHookStatus({ scope, marker: BIN });
   if (!errors.length && snapshot(status) === was && [status.claude, status.codex, status.opencode].some((x) => x.installed)) {
-    return { setup: `hooks already up to date (${scope} scope): nothing changed` };
+    return ""; // a repeat with nothing to change is a silent no-op (AXI principle 7)
   }
   const installed = [status.claude, status.codex, status.opencode].filter((s) => s.installed).length;
   if (installed === 0) {

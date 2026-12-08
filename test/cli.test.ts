@@ -147,6 +147,14 @@ describe.skipIf(!hasGo)("review regressions", () => {
     writeFileSync(join(dir, "cart", "crash_test.go"), 'package cart\n\nimport "testing"\n\nfunc TestA(t *testing.T) { panic("boom") }\nfunc TestZ(t *testing.T) {}\n');
     const r = run(["run", "./cart"], dir, { GOTEST_AXI_CACHE: join(tmp(), "c") });
     expect(r.out).toContain("stopped early (tests after the crash never ran)");
+    expect(r.out).toMatch(/never_ran\[1\]\{package,count,tests\}:\n {2}\.\/cart,1,TestZ/);
+  }, 120_000);
+
+  it("phrases go's no-package errors without raw text", () => {
+    const dir = module();
+    const r = run(["run", "./internal/..."], dir, { GOTEST_AXI_CACHE: join(tmp(), "c") });
+    expect(r.out).toMatch(/no Go packages match \.\/internal\/\.\.\.|no folder named internal/);
+    expect(r.out).not.toContain("go: warning");
   }, 120_000);
 
   it("passes other go test flags after --", () => {
@@ -225,13 +233,14 @@ describe("setup hooks", () => {
     expect(first.code).toBe(0);
     expect(first.out).toMatch(/installed or already up to date in [1-3] of 3 agents/);
     const second = run(["setup", "hooks"], tmp(), env);
-    expect(second.out).toContain("hooks already up to date (user scope): nothing changed");
+    expect(second.code).toBe(0);
+    expect(second.out.trim()).toBe("");
   });
 });
 
 describe("AXI contract", () => {
   it("prints the bare version", () => {
-    for (const flag of ["--version", "-v", "-V"]) expect(run([flag], tmp()).out.trim()).toBe("0.1.1");
+    for (const flag of ["--version", "-v", "-V"]) expect(run([flag], tmp()).out.trim()).toBe("0.1.2");
   });
 
   it("fails loud on an unknown flag (exit 2), listing valid ones", () => {

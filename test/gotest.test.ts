@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { buildErrors, counts, failures, parseGoTest, parseVet, signature } from "../src/gotest.js";
+import { splitTopLevel } from "../src/commands.js";
 
 const fixture = (name: string) => readFileSync(new URL(`./fixtures/${name}`, import.meta.url), "utf8");
 const CWD = "/work/gtx";
@@ -210,5 +211,16 @@ describe("signature", () => {
     expect(signature("dial tcp 10.0.0.1:5432: connect: connection refused at 0xc000123")).toBe(
       signature("dial tcp 10.0.0.9:5433: connect: connection refused at 0xc000999"),
     );
+  });
+});
+
+describe("splitTopLevel", () => {
+  it("splits -run / -skip patterns on top-level slashes only, like go test", () => {
+    expect(splitTopLevel("TestX")).toEqual(["TestX"]);
+    expect(splitTopLevel("TestX/sub")).toEqual(["TestX", "sub"]);
+    expect(splitTopLevel("TestA|TestB/sub")).toEqual(["TestA|TestB", "sub"]);
+    expect(splitTopLevel("Test(A/B)")).toEqual(["Test(A/B)"]);
+    expect(splitTopLevel("Test[/]x")).toEqual(["Test[/]x"]);
+    expect(splitTopLevel("Test\\/x")).toEqual(["Test\\/x"]);
   });
 });

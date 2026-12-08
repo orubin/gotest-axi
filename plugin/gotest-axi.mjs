@@ -21,7 +21,7 @@ var VERSION;
 var init_version = __esm({
   "src/version.ts"() {
     "use strict";
-    VERSION = "0.1.3";
+    VERSION = "0.1.4";
   }
 });
 
@@ -2187,6 +2187,33 @@ function resolveRun(input) {
   }
   return { run: parseGoTest(saved.stdout, saved.stderr, saved.dir), label: `last run: ${saved.command} (${saved.finished.slice(0, 16).replace("T", " ")} UTC)`, dir: saved.dir };
 }
+function splitTopLevel(pattern) {
+  const parts = [];
+  let depth = 0;
+  let inClass = false;
+  let cur = "";
+  for (let i = 0; i < pattern.length; i += 1) {
+    const c = pattern[i];
+    if (c === "\\" && i + 1 < pattern.length) {
+      cur += c + pattern[i + 1];
+      i += 1;
+      continue;
+    }
+    if (inClass) {
+      if (c === "]") inClass = false;
+    } else if (c === "[") inClass = true;
+    else if (c === "(") depth += 1;
+    else if (c === ")" && depth > 0) depth -= 1;
+    else if (c === "/" && depth === 0) {
+      parts.push(cur);
+      cur = "";
+      continue;
+    }
+    cur += c;
+  }
+  parts.push(cur);
+  return parts;
+}
 function safeRegExp(source) {
   if (!source) return void 0;
   try {
@@ -2418,9 +2445,10 @@ async function run(args) {
   }
   const notRun = [];
   for (const pk of goRun.packages.filter((x) => x.aborted)) {
-    const runTop = str(p, "run")?.split("/")[0] || ".";
+    const runTop = (str(p, "run") ? splitTopLevel(str(p, "run"))[0] : "") || ".";
     const listed = await runGo(["test", "-list", runTop, ...str(p, "tags") ? ["-tags", str(p, "tags")] : [], pk.pkg], process.cwd()).catch(() => void 0);
-    const skip = safeRegExp(str(p, "skip")?.split("/")[0]);
+    const skipRaw = str(p, "skip");
+    const skip = skipRaw && splitTopLevel(skipRaw).length === 1 ? safeRegExp(skipRaw) : void 0;
     const names = (listed?.stdout ?? "").split("\n").map((l) => l.trim()).filter((l) => /^(Test|Example|Fuzz)\w*$/.test(l) && !(skip && skip.test(l)));
     const seen = new Set(goRun.tests.filter((t2) => t2.pkg === pk.pkg).map((t2) => t2.name.split("/")[0]));
     const missing = names.filter((n) => !seen.has(n));

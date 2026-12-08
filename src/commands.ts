@@ -135,6 +135,35 @@ function resolveRun(input: string | undefined): { run: GoRun; label: string; dir
   return { run: parseGoTest(saved.stdout, saved.stderr, saved.dir), label: `last run: ${saved.command} (${saved.finished.slice(0, 16).replace("T", " ")} UTC)`, dir: saved.dir };
 }
 
+/** Splits a -run / -skip pattern on "/" the way go test does: not inside [...] or (...). */
+export function splitTopLevel(pattern: string): string[] {
+  const parts: string[] = [];
+  let depth = 0;
+  let inClass = false;
+  let cur = "";
+  for (let i = 0; i < pattern.length; i += 1) {
+    const c = pattern[i];
+    if (c === "\\" && i + 1 < pattern.length) {
+      cur += c + pattern[i + 1];
+      i += 1;
+      continue;
+    }
+    if (inClass) {
+      if (c === "]") inClass = false;
+    } else if (c === "[") inClass = true;
+    else if (c === "(") depth += 1;
+    else if (c === ")" && depth > 0) depth -= 1;
+    else if (c === "/" && depth === 0) {
+      parts.push(cur);
+      cur = "";
+      continue;
+    }
+    cur += c;
+  }
+  parts.push(cur);
+  return parts;
+}
+
 function safeRegExp(source: string | undefined): RegExp | undefined {
   if (!source) return undefined;
   try {
@@ -414,9 +443,12 @@ export async function run(args: string[]): Promise<Out> {
   const notRun: { package: string; count: number; tests: string }[] = [];
   for (const pk of goRun.packages.filter((x) => x.aborted)) {
     // List only what this run selected: -run's top-level part, minus -skip, so filtered-out tests are not "never ran".
-    const runTop = str(p, "run")?.split("/")[0] || ".";
+    const runTop = (str(p, "run") ? splitTopLevel(str(p, "run")!)[0] : "") || ".";
     const listed = await runGo(["test", "-list", runTop, ...(str(p, "tags") ? ["-tags", str(p, "tags")!] : []), pk.pkg], process.cwd()).catch(() => undefined);
-    const skip = safeRegExp(str(p, "skip")?.split("/")[0]);
+    // Go splits -skip on "/" like -run: a pattern with a top-level "/" skips subtests only, and their
+    // parent still runs, so only a pattern without one removes a top-level test from the list.
+    const skipRaw = str(p, "skip");
+    const skip = skipRaw && splitTopLevel(skipRaw).length === 1 ? safeRegExp(skipRaw) : undefined;
     const names = (listed?.stdout ?? "")
       .split("\n")
       .map((l) => l.trim())

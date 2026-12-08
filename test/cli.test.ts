@@ -118,7 +118,40 @@ describe.skipIf(!hasGo)("file paths", () => {
   }, 120_000);
 });
 
+describe.skipIf(!hasGo)("review regressions", () => {
+  it("says FAIL when TestMain exits non-zero with no failed test, and shows the package output", () => {
+    const dir = module();
+    writeFileSync(join(dir, "cart", "main_test.go"), 'package cart\n\nimport (\n\t"fmt"\n\t"os"\n\t"testing"\n)\n\nfunc TestMain(m *testing.M) {\n\tfmt.Println("database not reachable")\n\tos.Exit(1)\n}\n');
+    const r = run(["run", "./cart"], dir, { GOTEST_AXI_CACHE: join(tmp(), "c") });
+    expect(r.out).toContain("result: FAIL");
+    expect(r.out).toContain("database not reachable");
+  }, 120_000);
+
+  it("keeps the last saved run when a new run matches no package", () => {
+    const dir = module();
+    const env = { GOTEST_AXI_CACHE: join(tmp(), "c") };
+    run(["run", "./..."], dir, env);
+    expect(run(["run", "./nope"], dir, env).code).toBe(1);
+    expect(run(["failures"], dir, env).out).toContain("TestTotal");
+  }, 120_000);
+
+  it("passes other go test flags after --", () => {
+    const dir = module();
+    const r = run(["run", "--", "-cover", "./cart"], dir, { GOTEST_AXI_CACHE: join(tmp(), "c") });
+    expect(r.out).toContain("command: go test -json -cover ./cart");
+  }, 120_000);
+});
+
 describe("without a Go module", () => {
+  it("reads a UTF-16 log as written by Windows PowerShell", () => {
+    const dir = tmp();
+    const text = readFileSync(new URL("./fixtures/go125-mixed.jsonl", import.meta.url), "utf8");
+    writeFileSync(join(dir, "ps.jsonl"), Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(text, "utf16le")]));
+    const r = run(["failures", "--input", "ps.jsonl"], dir);
+    expect(r.code).toBe(0);
+    expect(r.out).toContain("3 failed tests, 1 build error");
+  });
+
   it("the hook points at a go test -json log in the folder", () => {
     const dir = tmp();
     writeFileSync(join(dir, "ci.jsonl"), readFileSync(new URL("./fixtures/go125-mixed.jsonl", import.meta.url)));

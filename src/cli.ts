@@ -36,9 +36,11 @@ flags[8]:
   --timeout <d>      go test -timeout, for example 5m
   --tags <tags>      build tags
   --limit <n>        failures to show (default 20)
+Any other go test flag goes after \`--\`, before the packages: \`${BIN} run -- -bench . -benchmem ./pkg\`.
 examples:
   ${BIN} run ./...
   ${BIN} run ./internal/... --short --count 1
+  ${BIN} run -- -cover -failfast ./...
 `,
   failures: `usage: ${BIN} failures [flags]
 Every failure of the last run: build errors, messages shared by several tests (one cause), then each failed test.

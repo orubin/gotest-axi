@@ -57,8 +57,9 @@ export interface Failure {
 }
 
 const FRAMING = /^(=== (RUN|PAUSE|CONT|NAME)|--- (PASS|FAIL|SKIP):|PASS$|FAIL$|ok\s|FAIL\s|\?\s)/;
-const DIAG = /^\s*((?:[A-Za-z]:)?[^\s:]+\.go):(\d+)(?::(\d+))?:\s*(.*)$/;
-const STACK_FILE = /^\s+((?:[A-Za-z]:)?\/?[^\s]+\.go):(\d+)/;
+// A path is absolute (it may contain spaces: "/Users/Jane Doe/x.go", "C:\\My Code\\x.go") or relative with no spaces.
+const DIAG = /^\s*((?:[A-Za-z]:[\\/]|\/)[^:\n]*?\.go|[^\s:]+\.go):(\d+)(?::(\d+))?:\s*(.*)$/;
+const STACK_FILE = /^\s+((?:[A-Za-z]:[\\/]|\/)[^:\n]*?\.go|[^\s:]+\.go):(\d+)/;
 
 /** Parses `go test -json` output (plus its stderr) into packages and tests. Non-JSON lines are ignored. */
 export function parseGoTest(jsonl: string, stderr = "", cwd = process.cwd()): GoRun {
@@ -87,6 +88,7 @@ export function parseGoTest(jsonl: string, stderr = "", cwd = process.cwd()): Go
       const p = pkgOf(stripTestSuffix(e.ImportPath));
       const d = diagnostic(e.Output ?? "", cwd);
       if (d) p.buildErrors.push(d);
+      else if (e.Output && !e.Output.startsWith("#")) p.output.push(e.Output.replace(/\n$/, ""));
       continue;
     }
     if (e.Action === "build-fail" && e.ImportPath) {
@@ -113,8 +115,9 @@ export function parseGoTest(jsonl: string, stderr = "", cwd = process.cwd()): Go
       const text = e.Output.replace(/\n$/, "");
       if (!FRAMING.test(text.trim())) t.output.push(text);
     } else if (e.Action === "pass" || e.Action === "fail" || e.Action === "skip") {
-      t.status = e.Action;
-      t.elapsed = e.Elapsed ?? 0;
+      // With -count > 1 a test reports once per iteration: one failed iteration fails it.
+      if (t.status !== "fail") t.status = e.Action;
+      t.elapsed = Math.max(t.elapsed, e.Elapsed ?? 0);
     }
   }
   // A package the run never finished (killed, timed out) leaves its tests unfinished.
@@ -161,7 +164,10 @@ function real(p: string): string {
 export function failures(run: GoRun, cwd = process.cwd(), goroot = process.env.GOROOT): Failure[] {
   const failed = run.tests.filter((t) => t.status === "fail");
   const failedPkgs = new Set(run.packages.filter((p) => p.status === "fail").map((p) => p.pkg));
-  const leaves = failed.filter((t) => !failed.some((o) => o.pkg === t.pkg && o.name.startsWith(`${t.name}/`)));
+  // A failed parent folds into its failed subtests, unless it logged an error of its own.
+  const leaves = failed.filter(
+    (t) => !failed.some((o) => o.pkg === t.pkg && o.name.startsWith(`${t.name}/`)) || t.output.some((l) => DIAG.test(l)),
+  );
   const stuck = run.tests.filter((t) => t.status === "unfinished" && failedPkgs.has(t.pkg));
   return [...leaves, ...stuck].map((t) => {
     const { at, message } = explain(t, run, cwd, goroot);
@@ -179,7 +185,11 @@ function explain(t: TestResult, run: GoRun, cwd: string, goroot: string | undefi
       .find((m) => m && !isGoRuntime(m[1], goroot));
     return { at: frame ? `${rel(frame[1], cwd)}:${frame[2]}` : undefined, message: lines[panicAt].trim() };
   }
-  for (let i = 0; i < lines.length; i += 1) {
+  // t.Log and t.Error lines look alike: the last file:line is usually the failing check.
+  const diagLines = lines.map((l, i) => (DIAG.test(l) ? i : -1)).filter((i) => i >= 0);
+  const errorish = diagLines.filter((i) => /\b(want|got|expected|actual|error|fail|mismatch|not equal|should|must)\b/i.test(lines[i]) || testifyMessage(lines, i + 1));
+  const order = [...(errorish.length ? errorish.slice(-1) : []), ...diagLines.slice().reverse()];
+  for (const i of order) {
     const m = DIAG.exec(lines[i]);
     if (!m) continue;
     const testify = testifyMessage(lines, i + 1);
@@ -191,7 +201,9 @@ function explain(t: TestResult, run: GoRun, cwd: string, goroot: string | undefi
       if (DIAG.test(lines[j]) || lines[j].search(/\S/) <= indent) break;
       more.push(lines[j].trim());
     }
-    return { at: `${rel(m[1], cwd)}:${m[2]}`, message: [m[4].trim(), ...more].filter(Boolean).join(" ").replace(/\s+/g, " ") };
+    const others = diagLines.length - 1;
+    const note = others > 0 ? ` (+${others} more file:line line${others === 1 ? "" : "s"}: see show)` : "";
+    return { at: `${rel(m[1], cwd)}:${m[2]}`, message: [m[4].trim(), ...more].filter(Boolean).join(" ").replace(/\s+/g, " ") + note };
   }
   if (t.status === "unfinished") {
     const pkgOut = run.packages.find((p) => p.pkg === t.pkg)?.output ?? [];
@@ -295,7 +307,7 @@ export function parseVet(stderr: string, cwd = process.cwd()): { findings: VetFi
       continue;
     }
     buf += `${line}\n`;
-    depth += (line.match(/{/g) ?? []).length - (line.match(/}/g) ?? []).length;
+    depth += braceDelta(line);
     if (depth === 0) {
       try {
         const obj = JSON.parse(buf) as Record<string, Record<string, { posn?: string; message?: string }[] | { error?: string }>>;
@@ -321,4 +333,20 @@ export function parseVet(stderr: string, cwd = process.cwd()): { findings: VetFi
     }
   }
   return { findings, errors };
+}
+
+/** `{` minus `}` in a line of JSON, ignoring braces inside strings. */
+function braceDelta(line: string): number {
+  let delta = 0;
+  let inString = false;
+  for (let i = 0; i < line.length; i += 1) {
+    const c = line[i];
+    if (inString) {
+      if (c === "\\") i += 1;
+      else if (c === '"') inString = false;
+    } else if (c === '"') inString = true;
+    else if (c === "{") delta += 1;
+    else if (c === "}") delta -= 1;
+  }
+  return delta;
 }

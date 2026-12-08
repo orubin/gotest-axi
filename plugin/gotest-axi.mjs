@@ -1852,6 +1852,7 @@ function parseGoTest(jsonl, stderr = "", cwd = process.cwd()) {
       const p2 = pkgOf(stripTestSuffix(e.ImportPath));
       const d = diagnostic(e.Output ?? "", cwd);
       if (d) p2.buildErrors.push(d);
+      else if (e.Output && !e.Output.startsWith("#")) p2.output.push(e.Output.replace(/\n$/, ""));
       continue;
     }
     if (e.Action === "build-fail" && e.ImportPath) {
@@ -1878,8 +1879,8 @@ function parseGoTest(jsonl, stderr = "", cwd = process.cwd()) {
       const text = e.Output.replace(/\n$/, "");
       if (!FRAMING.test(text.trim())) t.output.push(text);
     } else if (e.Action === "pass" || e.Action === "fail" || e.Action === "skip") {
-      t.status = e.Action;
-      t.elapsed = e.Elapsed ?? 0;
+      if (t.status !== "fail") t.status = e.Action;
+      t.elapsed = Math.max(t.elapsed, e.Elapsed ?? 0);
     }
   }
   const stderrErrors = [];
@@ -1913,7 +1914,9 @@ function real(p) {
 function failures(run2, cwd = process.cwd(), goroot = process.env.GOROOT) {
   const failed = run2.tests.filter((t) => t.status === "fail");
   const failedPkgs = new Set(run2.packages.filter((p) => p.status === "fail").map((p) => p.pkg));
-  const leaves = failed.filter((t) => !failed.some((o) => o.pkg === t.pkg && o.name.startsWith(`${t.name}/`)));
+  const leaves = failed.filter(
+    (t) => !failed.some((o) => o.pkg === t.pkg && o.name.startsWith(`${t.name}/`)) || t.output.some((l) => DIAG.test(l))
+  );
   const stuck = run2.tests.filter((t) => t.status === "unfinished" && failedPkgs.has(t.pkg));
   return [...leaves, ...stuck].map((t) => {
     const { at, message } = explain(t, run2, cwd, goroot);
@@ -1927,7 +1930,10 @@ function explain(t, run2, cwd, goroot) {
     const frame = lines.slice(panicAt).map((l) => STACK_FILE.exec(l)).find((m) => m && !isGoRuntime(m[1], goroot));
     return { at: frame ? `${rel(frame[1], cwd)}:${frame[2]}` : void 0, message: lines[panicAt].trim() };
   }
-  for (let i = 0; i < lines.length; i += 1) {
+  const diagLines = lines.map((l, i) => DIAG.test(l) ? i : -1).filter((i) => i >= 0);
+  const errorish = diagLines.filter((i) => /\b(want|got|expected|actual|error|fail|mismatch|not equal|should|must)\b/i.test(lines[i]) || testifyMessage(lines, i + 1));
+  const order = [...errorish.length ? errorish.slice(-1) : [], ...diagLines.slice().reverse()];
+  for (const i of order) {
     const m = DIAG.exec(lines[i]);
     if (!m) continue;
     const testify = testifyMessage(lines, i + 1);
@@ -1938,7 +1944,9 @@ function explain(t, run2, cwd, goroot) {
       if (DIAG.test(lines[j]) || lines[j].search(/\S/) <= indent) break;
       more.push(lines[j].trim());
     }
-    return { at: `${rel(m[1], cwd)}:${m[2]}`, message: [m[4].trim(), ...more].filter(Boolean).join(" ").replace(/\s+/g, " ") };
+    const others = diagLines.length - 1;
+    const note = others > 0 ? ` (+${others} more file:line line${others === 1 ? "" : "s"}: see show)` : "";
+    return { at: `${rel(m[1], cwd)}:${m[2]}`, message: [m[4].trim(), ...more].filter(Boolean).join(" ").replace(/\s+/g, " ") + note };
   }
   if (t.status === "unfinished") {
     const pkgOut = run2.packages.find((p) => p.pkg === t.pkg)?.output ?? [];
@@ -2003,7 +2011,7 @@ function parseVet(stderr, cwd = process.cwd()) {
     }
     buf += `${line}
 `;
-    depth += (line.match(/{/g) ?? []).length - (line.match(/}/g) ?? []).length;
+    depth += braceDelta(line);
     if (depth === 0) {
       try {
         const obj = JSON.parse(buf);
@@ -2029,13 +2037,27 @@ function parseVet(stderr, cwd = process.cwd()) {
   }
   return { findings, errors };
 }
+function braceDelta(line) {
+  let delta = 0;
+  let inString = false;
+  for (let i = 0; i < line.length; i += 1) {
+    const c = line[i];
+    if (inString) {
+      if (c === "\\") i += 1;
+      else if (c === '"') inString = false;
+    } else if (c === '"') inString = true;
+    else if (c === "{") delta += 1;
+    else if (c === "}") delta -= 1;
+  }
+  return delta;
+}
 var FRAMING, DIAG, STACK_FILE, TESTIFY_LABEL, TESTIFY_MORE;
 var init_gotest = __esm({
   "src/gotest.ts"() {
     "use strict";
     FRAMING = /^(=== (RUN|PAUSE|CONT|NAME)|--- (PASS|FAIL|SKIP):|PASS$|FAIL$|ok\s|FAIL\s|\?\s)/;
-    DIAG = /^\s*((?:[A-Za-z]:)?[^\s:]+\.go):(\d+)(?::(\d+))?:\s*(.*)$/;
-    STACK_FILE = /^\s+((?:[A-Za-z]:)?\/?[^\s]+\.go):(\d+)/;
+    DIAG = /^\s*((?:[A-Za-z]:[\\/]|\/)[^:\n]*?\.go|[^\s:]+\.go):(\d+)(?::(\d+))?:\s*(.*)$/;
+    STACK_FILE = /^\s+((?:[A-Za-z]:[\\/]|\/)[^:\n]*?\.go|[^\s:]+\.go):(\d+)/;
     TESTIFY_LABEL = /^\s*\t(Error Trace|Error|Test|Messages):\s*\t?(.*)$/;
     TESTIFY_MORE = /^\s*\t\s+\t(.*)$/;
   }
@@ -2126,7 +2148,7 @@ function loadSaved(root) {
 function resolveRun(input) {
   if (input) {
     if (!existsSync3(input)) throw new AxiError(`no file at ${input}`, "NOT_FOUND", ["Save one with `go test -json ./... > go-test.jsonl`"]);
-    const text = readFileSync3(input, "utf8");
+    const text = readText(input);
     if (!text.split("\n").some((l) => l.startsWith('{"'))) {
       throw new AxiError(`${input} holds no \`go test -json\` events`, "INVALID_INPUT", [
         "Plain `go test` output cannot be parsed reliably: rerun with `-json`"
@@ -2143,6 +2165,12 @@ function resolveRun(input) {
   }
   return { run: parseGoTest(saved.stdout, saved.stderr, saved.dir), label: `last run: ${saved.command} (${saved.finished.slice(0, 16).replace("T", " ")} UTC)`, dir: saved.dir };
 }
+function readText(path) {
+  const buf = readFileSync3(path);
+  if (buf[0] === 255 && buf[1] === 254) return buf.subarray(2).toString("utf16le");
+  if (buf[0] === 254 && buf[1] === 255) return Buffer.from(buf.subarray(2)).swap16().toString("utf16le");
+  return buf.toString("utf8").replace(/^\uFEFF/, "");
+}
 function totals(run2) {
   const c = counts(run2);
   const pk = [`${c.packages.ok} ok`, `${c.packages.fail} failed`];
@@ -2157,6 +2185,14 @@ function shortPkg(pkg, mod) {
   if (mod && pkg.startsWith(`${mod}/`)) return `./${pkg.slice(mod.length + 1)}`;
   if (mod && pkg === mod) return ".";
   return pkg;
+}
+function brokenPackages(run2, fails) {
+  const withCause = /* @__PURE__ */ new Set([...fails.map((f) => f.pkg), ...buildErrors(run2).map((b) => b.pkg ?? "")]);
+  return run2.packages.filter((p) => (p.status === "fail" || p.status === "unfinished" || p.status === "build-failed") && !withCause.has(p.pkg)).map((p) => ({
+    pkg: p.pkg,
+    status: p.status,
+    tail: truncate(p.output.filter((l) => l.trim() && !/^(FAIL|ok)\s/.test(l.trim())).slice(-5).join(" | ") || "no output", 300).text
+  }));
 }
 function atInModule(at, pkg, mod, root = findModule()?.root) {
   if (!at) return "";
@@ -2231,6 +2267,8 @@ function home() {
   const be = buildErrors(run2);
   if (be.length) out.build_errors = buildRows(run2, mod.module, 3);
   if (fails.length) out.failures = failureRows(fails, mod.module, 3);
+  const broken = brokenPackages(run2, fails);
+  if (broken.length) out.package_failures = broken.slice(0, 3).map((b) => ({ package: shortPkg(b.pkg, mod.module), status: b.status, output: b.tail }));
   out.help = fails.length || be.length ? [
     `Run \`${cmd()} failures\` for all ${[fails.length && plural(fails.length, "failed test"), be.length && plural(be.length, "build error")].filter(Boolean).join(" and ")}`,
     ...fails.length ? [`Run \`${cmd()} show <TestName>\` for one test's full output`] : [],
@@ -2247,14 +2285,15 @@ function hook() {
     if (!saved) {
       return [
         `${BIN}: Go module ${mod.module}. To run Go tests here, use \`${run2} run <packages>\` instead of \`go test\`: same tests, but it prints only failures and build errors with file:line and the message, without log noise.`,
-        `Then \`${run2} show <TestName>\` for one test's output, \`${run2} vet <packages>\` instead of \`go vet\`, \`${run2} failures --input <file>\` to read a saved go test -json log.`
+        `Then \`${run2} show <TestName>\` for one test's output, \`${run2} vet <packages>\` instead of \`go vet\`, \`${run2} failures --input <file>\` to read a saved go test -json log. Other go test flags go after \`--\`: \`${run2} run -- -bench . ./pkg\`.`
       ].join("\n");
     }
     const r = parseGoTest(saved.stdout, saved.stderr, saved.dir);
     const c = counts(r);
     const be = buildErrors(r).length;
+    const broken = brokenPackages(r, failures(r, saved.dir)).length;
     return [
-      `${BIN}: last \`${saved.command}\` in ${mod.module}: ${c.tests.fail} failed of ${r.tests.length} tests${be ? `, ${plural(be, "build error")}` : ""} (${saved.finished.slice(0, 16).replace("T", " ")} UTC).`,
+      `${BIN}: last \`${saved.command}\` in ${mod.module}: ${c.tests.fail} failed of ${r.tests.length} tests${be ? `, ${plural(be, "build error")}` : ""}${broken ? `, ${plural(broken, "package")} failed outside any test` : ""} (${saved.finished.slice(0, 16).replace("T", " ")} UTC).`,
       `Run \`${run2}\` for the summary, \`${run2} failures\` for all of them. Use \`${run2} run <packages>\` instead of \`go test\` to test again.`
     ].join("\n");
   } catch {
@@ -2309,22 +2348,26 @@ async function run(args) {
   goArgs.push(...pkgs);
   const r = await runGo(goArgs, process.cwd());
   const command = `go ${goArgs.join(" ")}`;
-  saveRun(mod.root, { dir: process.cwd(), command, finished: (/* @__PURE__ */ new Date()).toISOString(), seconds: r.seconds, exitCode: r.code, stdout: r.stdout, stderr: r.stderr });
   const goRun = parseGoTest(r.stdout, r.stderr);
-  if (goRun.packages.length === 0) {
-    const first = r.stderr.trim().split("\n")[0] ?? "";
+  const setupOnly = goRun.packages.length > 0 && goRun.packages.every((x) => x.output.some((l) => l.includes("[setup failed]")));
+  if (goRun.packages.length === 0 || setupOnly) {
+    const first = setupOnly ? goRun.packages.flatMap((x) => x.output).find((l) => l.trim() && !l.includes("[setup failed]")) ?? "" : r.stderr.trim().split("\n")[0] ?? "";
     throw new AxiError(`go test ran no packages${first ? `: ${first}` : ""}`, "NO_PACKAGES", [
       "Check the package pattern, for example `./...` or `./internal/...`"
     ]);
   }
+  saveRun(mod.root, { dir: process.cwd(), command, finished: (/* @__PURE__ */ new Date()).toISOString(), seconds: r.seconds, exitCode: r.code, stdout: r.stdout, stderr: r.stderr });
   const t = totals(goRun);
   const fails = failures(goRun);
   const be = buildErrors(goRun);
+  const broken = brokenPackages(goRun, fails);
   const limit = num(p, "limit", 20);
-  const out = { command, took: formatDuration(r.seconds * 1e3), result: fails.length || be.length ? "FAIL" : "ok", packages: t.packages, tests: t.tests };
+  const failed = r.code !== 0 || fails.length > 0 || be.length > 0 || broken.length > 0;
+  const out = { command, took: formatDuration(r.seconds * 1e3), result: failed ? "FAIL" : "ok", packages: t.packages, tests: t.tests };
   if (be.length) out.build_errors = buildRows(goRun, mod.module, limit);
+  if (broken.length) out.package_failures = broken.slice(0, limit).map((b) => ({ package: shortPkg(b.pkg, mod.module), status: b.status, output: b.tail }));
   if (fails.length) out.failures = failureRows(fails, mod.module, limit);
-  if (!fails.length && !be.length) {
+  if (!failed && goRun.tests.length) {
     out.slowest = [...goRun.tests].filter((x) => !x.name.includes("/")).sort((a, b) => b.elapsed - a.elapsed).slice(0, 3).map((x) => ({ test: x.name, package: shortPkg(x.pkg, mod.module), took: formatDuration(x.elapsed * 1e3) }));
   }
   const help = [];
@@ -2550,9 +2593,11 @@ flags[8]:
   --timeout <d>      go test -timeout, for example 5m
   --tags <tags>      build tags
   --limit <n>        failures to show (default 20)
+Any other go test flag goes after \`--\`, before the packages: \`${BIN} run -- -bench . -benchmem ./pkg\`.
 examples:
   ${BIN} run ./...
   ${BIN} run ./internal/... --short --count 1
+  ${BIN} run -- -cover -failfast ./...
 `,
       failures: `usage: ${BIN} failures [flags]
 Every failure of the last run: build errors, messages shared by several tests (one cause), then each failed test.

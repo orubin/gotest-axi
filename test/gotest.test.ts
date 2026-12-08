@@ -93,6 +93,39 @@ describe("parseGoTest edge cases", () => {
     });
   });
 
+  it("keeps a test failed when one -count iteration failed", () => {
+    const text = [
+      ev({ Action: "fail", Package: "p", Test: "TestFlaky", Elapsed: 0 }),
+      ev({ Action: "pass", Package: "p", Test: "TestFlaky", Elapsed: 0 }),
+    ].join("\n");
+    expect(parseGoTest(text).tests[0].status).toBe("fail");
+  });
+
+  it("points at the failing check, not an earlier t.Log line", () => {
+    const out = (o: string) => ev({ Action: "output", Package: "p", Test: "TestLog", Output: o });
+    const text = [
+      out("    logs_test.go:6: starting the check\n"),
+      out("    logs_test.go:9: math is broken: got 3, want 4\n"),
+      ev({ Action: "fail", Package: "p", Test: "TestLog", Elapsed: 0 }),
+    ].join("\n");
+    expect(failures(parseGoTest(text))[0]).toMatchObject({ at: "logs_test.go:9", message: "math is broken: got 3, want 4 (+1 more file:line line: see show)" });
+  });
+
+  it("keeps a failed parent that logged its own error next to its failed subtest", () => {
+    const text = [
+      ev({ Action: "output", Package: "p", Test: "TestParent/child", Output: "    p_test.go:5: child broke\n" }),
+      ev({ Action: "fail", Package: "p", Test: "TestParent/child", Elapsed: 0 }),
+      ev({ Action: "output", Package: "p", Test: "TestParent", Output: "    p_test.go:9: parent broke after the subtest\n" }),
+      ev({ Action: "fail", Package: "p", Test: "TestParent", Elapsed: 0 }),
+    ].join("\n");
+    expect(failures(parseGoTest(text)).map((f) => f.test)).toEqual(["TestParent/child", "TestParent"]);
+  });
+
+  it("reads absolute paths with spaces, and ignores file:line inside prose", () => {
+    const run = parseGoTest("", "# p\n/Users/Jane Doe/proj/util.go:3:5: undefined: x\n    see foo.go:12: not a path\n", "/elsewhere");
+    expect(buildErrors(run)).toEqual([{ at: "/Users/Jane Doe/proj/util.go:3:5", message: "undefined: x" }]);
+  });
+
   it("marks a package with no test files", () => {
     const run = parseGoTest(ev({ Action: "skip", Package: "p/empty", Elapsed: 0 }));
     expect(run.packages[0].status).toBe("no-tests");
@@ -119,6 +152,18 @@ describe("parseVet", () => {
       expect(errors).toEqual([{ at: "broken/broken.go:3:23", message: "undefined: undefinedThing" }]);
     });
   }
+
+  it("survives braces inside a finding's message", () => {
+    const text = [
+      "{",
+      '  "a": { "printf": [ { "posn": "/w/a.go:1:2", "message": "unbalanced { in message" } ] }',
+      "}",
+      "{",
+      '  "b": { "printf": [ { "posn": "/w/b.go:3:4", "message": "other \\" } here" } ] }',
+      "}",
+    ].join("\n");
+    expect(parseVet(text, "/w").findings.map((f) => f.at)).toEqual(["a.go:1:2", "b.go:3:4"]);
+  });
 
   it("returns nothing for clean output", () => {
     expect(parseVet("# p\n{}\n")).toEqual({ findings: [], errors: [] });

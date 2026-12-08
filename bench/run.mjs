@@ -22,6 +22,7 @@ if (!args.tasks || !args.out) {
   process.exit(2);
 }
 const PLUGIN = resolve(fileURLToPath(new URL("..", import.meta.url)));
+const TOOL = JSON.parse(readFileSync(join(PLUGIN, "package.json"), "utf8")).name;
 const tasks = JSON.parse(readFileSync(args.tasks, "utf8")).filter((t) => !args.only || t.id === args.only);
 const reps = Number(args.reps ?? 3);
 const jobs = Number(args.jobs ?? 4);
@@ -98,7 +99,7 @@ function runOne(task, condition, rep) {
         input_tokens: (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0),
         output_tokens: u.output_tokens ?? 0,
         tool_calls: commands.length,
-        used_axi: commands.some((c) => c.includes("playwright-results-axi")),
+        used_axi: commands.some((c) => c.includes(TOOL)),
         commands,
         answer: answer.slice(-1500),
       };

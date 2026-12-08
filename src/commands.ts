@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { AxiError, installSessionStartHooks, sessionStartHookStatus } from "axi-sdk-js";
@@ -152,10 +152,48 @@ function shortPkg(pkg: string, mod?: string): string {
 }
 
 /** `go test` prints `file_test.go:12` relative to the package: make it relative to the module root. */
-export function atInModule(at: string | undefined, pkg: string, mod: string | undefined): string {
+export function atInModule(at: string | undefined, pkg: string, mod: string | undefined, root = findModule()?.root): string {
   if (!at) return "";
-  if (at.includes("/") || !mod || !pkg.startsWith(`${mod}/`)) return at;
-  return `${pkg.slice(mod.length + 1)}/${at}`;
+  if (at.includes("/") || !mod || !root) return at;
+  const m = /^(.+\.go)(:.*)?$/.exec(at);
+  if (!m) return at;
+  const [, file, pos = ""] = m;
+  // Usually the file is in the test's own package...
+  const own = pkg === mod ? "" : pkg.startsWith(`${mod}/`) ? pkg.slice(mod.length + 1) : undefined;
+  if (own !== undefined && existsSync(join(root, own, file))) return `${own ? `${own}/` : ""}${file}${pos}`;
+  // ...but a shared test helper without t.Helper() reports its own file: find it in the module.
+  const found = filesNamed(root).get(file);
+  if (found?.length === 1) return `${found[0]}${pos}`;
+  return at;
+}
+
+let fileIndex: { root: string; map: Map<string, string[]> } | undefined;
+/** Module-relative paths of every .go file, by base name. Built once, only when a failure needs it. */
+function filesNamed(root: string): Map<string, string[]> {
+  if (fileIndex?.root === root) return fileIndex.map;
+  const map = new Map<string, string[]>();
+  const walk = (dir: string, rel: string, depth: number) => {
+    if (depth > 12) return;
+    let entries: import("node:fs").Dirent[] = [];
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const e of entries) {
+      if (e.isDirectory()) {
+        if (e.name.startsWith(".") || e.name === "vendor" || e.name === "node_modules" || e.name === "testdata") continue;
+        walk(join(dir, e.name), rel ? `${rel}/${e.name}` : e.name, depth + 1);
+      } else if (e.name.endsWith(".go")) {
+        const list = map.get(e.name) ?? [];
+        list.push(rel ? `${rel}/${e.name}` : e.name);
+        map.set(e.name, list);
+      }
+    }
+  };
+  walk(root, "", 0);
+  fileIndex = { root, map };
+  return map;
 }
 
 function failureRows(list: Failure[], mod: string | undefined, limit: number) {
@@ -214,7 +252,7 @@ export function home(): Out {
 export function hook(): string {
   try {
     const mod = findModule();
-    if (!mod) return "";
+    if (!mod) return logsHint();
     const saved = loadSaved(mod.root);
     const run = cmd();
     if (!saved) {
@@ -233,6 +271,25 @@ export function hook(): string {
   } catch {
     return "";
   }
+}
+
+/** One line when the folder holds saved `go test -json` logs but no module; nothing otherwise. */
+function logsHint(): string {
+  let logs: string[] = [];
+  try {
+    logs = readdirSync(process.cwd()).filter((n) => /\.(jsonl|json|log|txt)$/i.test(n)).filter((n) => {
+      try {
+        const head = readFileSync(join(process.cwd(), n), "utf8").slice(0, 4096);
+        return /"Action":"(run|output|pass|fail|start|build-output)"/.test(head);
+      } catch {
+        return false;
+      }
+    });
+  } catch {
+    return "";
+  }
+  if (!logs.length) return "";
+  return `${BIN}: go test -json log here (${logs.slice(0, 3).join(", ")}). To read it, use \`${cmd()} failures --input <file>\` instead of parsing the JSON: failed tests with file:line and message, build errors, shared causes.`;
 }
 
 // ---------------------------------------------------------------------------

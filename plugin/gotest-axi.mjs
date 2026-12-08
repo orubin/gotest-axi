@@ -2071,7 +2071,7 @@ var init_util = __esm({
 // src/commands.ts
 import { spawn as spawn2 } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync as existsSync3, mkdirSync as mkdirSync2, readFileSync as readFileSync3, realpathSync as realpathSync4, writeFileSync as writeFileSync2 } from "node:fs";
+import { existsSync as existsSync3, mkdirSync as mkdirSync2, readdirSync, readFileSync as readFileSync3, realpathSync as realpathSync4, writeFileSync as writeFileSync2 } from "node:fs";
 import { homedir as homedir3, tmpdir } from "node:os";
 import { delimiter as delimiter2, dirname as dirname3, join as join3 } from "node:path";
 function cmd() {
@@ -2158,10 +2158,43 @@ function shortPkg(pkg, mod) {
   if (mod && pkg === mod) return ".";
   return pkg;
 }
-function atInModule(at, pkg, mod) {
+function atInModule(at, pkg, mod, root = findModule()?.root) {
   if (!at) return "";
-  if (at.includes("/") || !mod || !pkg.startsWith(`${mod}/`)) return at;
-  return `${pkg.slice(mod.length + 1)}/${at}`;
+  if (at.includes("/") || !mod || !root) return at;
+  const m = /^(.+\.go)(:.*)?$/.exec(at);
+  if (!m) return at;
+  const [, file, pos = ""] = m;
+  const own = pkg === mod ? "" : pkg.startsWith(`${mod}/`) ? pkg.slice(mod.length + 1) : void 0;
+  if (own !== void 0 && existsSync3(join3(root, own, file))) return `${own ? `${own}/` : ""}${file}${pos}`;
+  const found = filesNamed(root).get(file);
+  if (found?.length === 1) return `${found[0]}${pos}`;
+  return at;
+}
+function filesNamed(root) {
+  if (fileIndex?.root === root) return fileIndex.map;
+  const map = /* @__PURE__ */ new Map();
+  const walk = (dir, rel2, depth) => {
+    if (depth > 12) return;
+    let entries = [];
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const e of entries) {
+      if (e.isDirectory()) {
+        if (e.name.startsWith(".") || e.name === "vendor" || e.name === "node_modules" || e.name === "testdata") continue;
+        walk(join3(dir, e.name), rel2 ? `${rel2}/${e.name}` : e.name, depth + 1);
+      } else if (e.name.endsWith(".go")) {
+        const list = map.get(e.name) ?? [];
+        list.push(rel2 ? `${rel2}/${e.name}` : e.name);
+        map.set(e.name, list);
+      }
+    }
+  };
+  walk(root, "", 0);
+  fileIndex = { root, map };
+  return map;
 }
 function failureRows(list, mod, limit) {
   return list.slice(0, limit).map((f) => ({
@@ -2208,7 +2241,7 @@ function home() {
 function hook() {
   try {
     const mod = findModule();
-    if (!mod) return "";
+    if (!mod) return logsHint();
     const saved = loadSaved(mod.root);
     const run2 = cmd();
     if (!saved) {
@@ -2227,6 +2260,23 @@ function hook() {
   } catch {
     return "";
   }
+}
+function logsHint() {
+  let logs = [];
+  try {
+    logs = readdirSync(process.cwd()).filter((n) => /\.(jsonl|json|log|txt)$/i.test(n)).filter((n) => {
+      try {
+        const head = readFileSync3(join3(process.cwd(), n), "utf8").slice(0, 4096);
+        return /"Action":"(run|output|pass|fail|start|build-output)"/.test(head);
+      } catch {
+        return false;
+      }
+    });
+  } catch {
+    return "";
+  }
+  if (!logs.length) return "";
+  return `${BIN}: go test -json log here (${logs.slice(0, 3).join(", ")}). To read it, use \`${cmd()} failures --input <file>\` instead of parsing the JSON: failed tests with file:line and message, build errors, shared causes.`;
 }
 function runGo(args, cwd) {
   const started = Date.now();
@@ -2394,7 +2444,7 @@ async function setup(args) {
   if (scope === "project") out.notes.push("Codex reads project hooks only with `[features].hooks = true` in your user ~/.codex/config.toml, so that one line is set there");
   return out;
 }
-var BIN, SPECS, cached;
+var BIN, SPECS, cached, fileIndex;
 var init_commands = __esm({
   "src/commands.ts"() {
     "use strict";

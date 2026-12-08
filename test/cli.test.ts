@@ -101,7 +101,33 @@ describe.skipIf(!hasGo)("gotest-axi against a real module", () => {
   }, 120_000);
 });
 
+describe.skipIf(!hasGo)("file paths", () => {
+  it("points at a shared helper's real file, not a guess in the test's package", () => {
+    const dir = module();
+    mkdirSync(join(dir, "testutil"));
+    writeFileSync(
+      join(dir, "testutil", "check.go"),
+      'package testutil\n\nimport "testing"\n\nfunc Equal(t *testing.T, got, want int) {\n\tif got != want {\n\t\tt.Errorf("got %d, want %d", got, want)\n\t}\n}\n',
+    );
+    writeFileSync(
+      join(dir, "cart", "cart_test.go"),
+      'package cart\n\nimport (\n\t"testing"\n\n\t"example.com/shop/testutil"\n)\n\nfunc TestTotal(t *testing.T) { testutil.Equal(t, Total(1, 2), 4) }\n',
+    );
+    const r = run(["run", "./cart"], dir, { GOTEST_AXI_CACHE: join(tmp(), "c") });
+    expect(r.out).toContain('"testutil/check.go:7"');
+  }, 120_000);
+});
+
 describe("without a Go module", () => {
+  it("the hook points at a go test -json log in the folder", () => {
+    const dir = tmp();
+    writeFileSync(join(dir, "ci.jsonl"), readFileSync(new URL("./fixtures/go125-mixed.jsonl", import.meta.url)));
+    writeFileSync(join(dir, "notes.txt"), "nothing to see");
+    const r = run(["hook"], dir);
+    expect(r.out).toContain("go test -json log here (ci.jsonl)");
+    expect(r.out).not.toContain("notes.txt");
+  });
+
   it("home says so plainly, and the hook stays silent", () => {
     const dir = tmp();
     expect(run([], dir).out).toMatch(/module: "?none: no go\.mod/);

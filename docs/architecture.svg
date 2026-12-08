@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 300" width="900" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif">
+  <title>gotest-axi: go test output in, only the failures out</title>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#8c959f"/>
+    </marker>
+  </defs>
+  <rect width="100%" height="100%" rx="12" fill="#ffffff" stroke="#e1e4e8"/>
+  <g font-size="15" font-weight="600" fill="#1f2328">
+    <rect x="20" y="40" width="210" height="62" rx="12" fill="#e0f7fc" stroke="#00add8" stroke-width="1.5"/>
+    <text x="38" y="68">go test -json</text>
+    <rect x="20" y="130" width="210" height="62" rx="12" fill="#e0f7fc" stroke="#00add8" stroke-width="1.5"/>
+    <text x="38" y="158">go vet -json</text>
+    <rect x="20" y="220" width="210" height="62" rx="12" fill="#e0f7fc" stroke="#00add8" stroke-width="1.5"/>
+    <text x="38" y="248">CI log (.jsonl)</text>
+    <rect x="320" y="60" width="260" height="190" rx="16" fill="#fbefff" stroke="#8250df" stroke-width="2"/>
+    <text x="342" y="92">gotest-axi</text>
+    <rect x="670" y="60" width="210" height="86" rx="12" fill="#dafbe1" stroke="#1a7f37" stroke-width="1.5"/>
+    <text x="688" y="90">only what failed</text>
+    <rect x="670" y="176" width="210" height="74" rx="12" fill="#f6f8fa" stroke="#d0d7de" stroke-width="1.5"/>
+    <text x="688" y="206">AI agent</text>
+  </g>
+  <g font-size="12.5" fill="#57606a">
+    <text x="38" y="89">megabytes with -v</text>
+    <text x="38" y="179">findings, compile errors</text>
+    <text x="38" y="269">read later, no rerun</text>
+    <text x="342" y="122">• failed leaf tests at file:line</text>
+    <text x="342" y="146">• build errors per package</text>
+    <text x="342" y="170">• testify: expected / actual</text>
+    <text x="342" y="194">• panics: the frame in your code</text>
+    <text x="342" y="218">• tests that never finished</text>
+    <text x="688" y="112">TOON rows + the --run</text>
+    <text x="688" y="132">command to rerun them</text>
+    <text x="688" y="230">Claude Code, Codex, ...</text>
+  </g>
+  <g stroke="#8c959f" stroke-width="2" fill="none" marker-end="url(#arrow)">
+    <path d="M230 71 C 275 71, 280 110, 318 120"/>
+    <path d="M230 161 L 318 160"/>
+    <path d="M230 251 C 275 251, 280 210, 318 200"/>
+    <path d="M580 140 L 668 105"/>
+    <path d="M775 146 L 775 174"/>
+  </g>
+</svg>
